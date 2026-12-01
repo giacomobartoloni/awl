@@ -143,6 +143,7 @@ Alternatively use `awl init --slug my-project --remote URL --remote-branch workl
 | What you want to do | Command |
 | --- | --- |
 | Explore usage | `awl --help`, `awl help metadata`, `awl --version` |
+| Diagnose local installation and project | `awl doctor [--json]` |
 | Initialize project storage | `awl init [--slug NAME] [--no-update-gitignore]` |
 | List Markdown documents | `awl ls [DIRECTORY]` |
 | Read a document | `awl read Notes/example.md` |
@@ -154,6 +155,8 @@ Alternatively use `awl init --slug my-project --remote URL --remote-branch workl
 | Configure a remote Git target | `awl remote add URL [--branch BRANCH]` |
 | Change the remote branch before publication | `awl remote set-branch BRANCH [--json]` |
 | Explicit safe Git synchronization | `awl sync [--json]` |
+
+`awl doctor` checks the local environment, project binding, managed Git revision and locally recorded sync checkpoint without initializing, writing or contacting a remote. It works before initialization; a healthy report does not certify writable storage, full history integrity or remote access.
 
 Plain text is the default for direct human and agent comprehension. Use `--json` for programmatic consumption; raw document reads and path-per-line listings are unchanged. Mutation commands support request IDs for safely recognizing an identical retry; an `apply` request can **partially succeed**, so always inspect its per-operation results. `awl remote add` saves a Git remote URL and optional branch name—it **does not synchronize** anything. The default remote branch is `awl`; a team can choose `worklogs/api` or `worklogs/web` in the same remote Git repository while keeping the histories independent. A project always has one authoritative remote URL-and-branch target. To change only the branch **before its history has been verified by sync**, run `awl remote set-branch worklog/my-project --json`. This changes both project bindings but neither local Git history nor any remote ref, and it performs no network operation. Repeating the same request is a no-op. Once a remote history has been verified, branch changes require an explicit migration not implemented in this increment. Replacing the URL is also unsupported. No per-project access isolation is provided by Git branches; repository access typically covers all branches.
 

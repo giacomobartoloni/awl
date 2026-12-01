@@ -108,7 +108,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return exit
 	}
 	if len(args) == 0 {
-		return c.emitError(fail("USAGE", "expected init, remote, sync, ls, read, create, edit, move, metadata, or apply"))
+		return c.emitError(fail("USAGE", "expected init, doctor, remote, sync, ls, read, create, edit, move, metadata, or apply"))
 	}
 	name, args := args[0], args[1:]
 	c.errorJSONSeen, c.errorJSON = requestedJSONErrorMode(args)
@@ -120,6 +120,8 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 	switch name {
 	case "init":
 		return c.commandInit(fs, args)
+	case "doctor":
+		return c.commandDoctor(fs, args)
 	case "remote":
 		return c.commandRemote(fs, args)
 	case "sync":
@@ -138,7 +140,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return c.commandApply(fs, args)
 
 	default:
-		return c.emitError(fail("USAGE", "unsupported command; experimental slice supports init, remote add, sync, ls, read, create, edit, move, metadata, apply"))
+		return c.emitError(fail("USAGE", "unsupported command; experimental slice supports init, doctor, remote add, sync, ls, read, create, edit, move, metadata, apply"))
 	}
 }
 

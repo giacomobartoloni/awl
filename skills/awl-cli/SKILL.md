@@ -15,6 +15,7 @@ Prefer plain text for agent-driven interactions: it reports operation outcomes a
 | --- | --- |
 | Inspect CLI | `awl --help`, `awl --version` |
 | Command help | `awl help COMMAND` |
+| Diagnose local setup | `awl doctor [--json]` |
 | Check project | `awl ls --json` |
 | List/read documents | `awl ls [DIRECTORY]`, `awl read DOCUMENT.md` |
 | Create document | `awl create DOCUMENT.md --input FILE` |
@@ -25,7 +26,7 @@ Prefer plain text for agent-driven interactions: it reports operation outcomes a
 
 ## Safe operating procedure
 
-1. Check `command -v awl`; inspect `awl --help` or `awl --version` without initializing a project. A development build identifier does not imply a published release.
+1. Check `command -v awl`; inspect `awl --help` or `awl --version` without initializing a project. A development build identifier does not imply a published release. Use `awl doctor` for local diagnostics before initialization or when setup fails; inspect individual checks and readiness, not just its exit code. It makes no repairs and does not check remote access.
 2. Run commands from the intended source Git repository or linked worktree. Use `awl ls --json` to verify the resolved `project` and `revision`. Initialize or change project configuration only with explicit authorization.
 3. Read the target document or YAML pointer before editing. Mutations require a Git author identity.
 4. Use the narrowest supported command. `edit` replaces one unique exact match in the Markdown **body**; `metadata` handles supported frontmatter changes. `create` never overwrites an existing document. `move` refuses an occupied destination and does not rewrite Markdown links or frontmatter.
