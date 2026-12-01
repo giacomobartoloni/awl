@@ -140,7 +140,7 @@ func (r *doctorReport) inspect(explicit string) {
 	inside, err := doctorGit("", "-C", cwd, "rev-parse", "--is-inside-work-tree")
 	// An ordinary non-repository directory is a valid installation-only
 	// context. Other Git errors (e.g. dubious ownership) are not success.
-	outside := err == nil && inside == "false" || err != nil && strings.Contains(err.Error(), "not a git repository")
+	outside := err == nil && inside == "false" || gitExitCode(err, 128) && strings.Contains(err.Error(), "fatal: not a git repository")
 	if outside && explicit == "" {
 		r.add("configuration.context", "skip", "NO_SOURCE_PROJECT", "Not inside a source Git worktree.", "Run doctor from a source project for project checks.")
 		r.skipProject("No source project.")
@@ -349,8 +349,13 @@ func (r *doctorReport) inspectRemote(p project, storageOK bool) {
 	}
 	_, err := doctorGit(p.GitDir, "show-ref", "--verify", "--quiet", syncVerifiedRef)
 	if gitExitCode(err, 1) {
-		r.add("remote.checkpoint", "skip", "NOT_VERIFIED", "No locally recorded verified remote checkpoint.", "")
-		return
+		// Git may report a malformed loose ref as absent. Do not silently
+		// equate a present but unreadable checkpoint with first sync.
+		_, statErr := os.Lstat(filepath.Join(p.GitDir, filepath.FromSlash(syncVerifiedRef)))
+		if os.IsNotExist(statErr) {
+			r.add("remote.checkpoint", "skip", "NOT_VERIFIED", "No locally recorded verified remote checkpoint.", "")
+			return
+		}
 	}
 	if err == nil {
 		checkpoint, refErr := doctorGit(p.GitDir, "rev-parse", "--verify", syncVerifiedRef)

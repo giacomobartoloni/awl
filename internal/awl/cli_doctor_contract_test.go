@@ -227,6 +227,24 @@ func TestCLIContractDoctorCheckpointIsLocalObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exercise a malformed loose checkpoint where the Git ref backend uses
+	// loose files. Other ref backends still use Git's reference checks.
+	checkpointFile := filepath.Join(p.GitDir, filepath.FromSlash(syncVerifiedRef))
+	if original, err := os.ReadFile(checkpointFile); err == nil {
+		if err := os.WriteFile(checkpointFile, []byte("malformed\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r = readDoctor(t, c, 2, "doctor", "--json")
+		requireDoctorCheck(t, r, "remote.checkpoint", "fail", "SYNC_CHECKPOINT_INVALID")
+		if r.Readiness.Sync != "blocked" || r.Readiness.Read != "prerequisites_met" {
+			t.Fatalf("checkpoint failure must not invalidate readable local history: %+v", r)
+		}
+		if err := os.WriteFile(checkpointFile, original, 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	syncTestGit(t, "--git-dir="+p.GitDir, "update-ref", "-d", managedRef)
 	r = readDoctor(t, c, 2, "doctor", "--json")
 	requireDoctorCheck(t, r, "storage.revision", "fail", "MANAGED_REPO_CORRUPT")
