@@ -90,9 +90,16 @@ func gitText(dir string, env []string, input []byte, args ...string) (string, er
 	b, e := git(dir, env, input, args...)
 	return strings.TrimSuffix(string(b), "\n"), e
 }
+
+// Local inspection must not fetch missing promisor objects or refresh indexes.
+// GIT_ALLOW_PROTOCOL also prevents lazy-fetch transports on older Git versions.
+func localInspectionEnv() []string {
+	return []string{"GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+}
+
 func gitSource(root string, args ...string) ([]byte, error) {
 	a := append([]string{"-C", root}, args...)
-	s, e := gitText("", nil, nil, a...)
+	s, e := gitText("", localInspectionEnv(), nil, a...)
 	return []byte(s), e
 }
 func source() (string, string, error) {

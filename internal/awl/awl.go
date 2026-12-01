@@ -108,10 +108,10 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return exit
 	}
 	if len(args) == 0 {
-		return c.emitError(fail("USAGE", "expected init, remote, sync, ls, read, create, edit, move, metadata, or apply"))
+		return c.emitError(fail("USAGE", "expected init, doctor, remote, sync, ls, read, create, edit, move, metadata, or apply"))
 	}
 	name, args := args[0], args[1:]
-	c.errorJSONSeen, c.errorJSON = requestedJSONErrorMode(args)
+	c.errorJSONSeen, c.errorJSON = requestedJSONErrorMode(args, name != "doctor")
 	if name == "ls" || name == "read" || name == "create" || name == "edit" || name == "move" || name == "metadata" || name == "remote" {
 		args = pathFlagsFirst(args)
 	}
@@ -120,6 +120,8 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 	switch name {
 	case "init":
 		return c.commandInit(fs, args)
+	case "doctor":
+		return c.commandDoctor(fs, args)
 	case "remote":
 		return c.commandRemote(fs, args)
 	case "sync":
@@ -138,7 +140,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return c.commandApply(fs, args)
 
 	default:
-		return c.emitError(fail("USAGE", "unsupported command; experimental slice supports init, remote add, sync, ls, read, create, edit, move, metadata, apply"))
+		return c.emitError(fail("USAGE", "unsupported command; experimental slice supports init, doctor, remote add, sync, ls, read, create, edit, move, metadata, apply"))
 	}
 }
 
@@ -172,9 +174,9 @@ func pathFlagsFirst(args []string) []string {
 // requestedJSONErrorMode preserves an explicit structured-error preference when
 // flag.Parse stops at an earlier invalid option. Known value-taking options
 // must not cause their literal "--json" argument to enable JSON output.
-func requestedJSONErrorMode(args []string) (seen, enabled bool) {
+func requestedJSONErrorMode(args []string, skipValueFlags bool) (seen, enabled bool) {
 	for i := 0; i < len(args); i++ {
-		if cliFlagTakesValue(args[i]) {
+		if skipValueFlags && cliFlagTakesValue(args[i]) {
 			if i+1 < len(args) {
 				i++
 			}
