@@ -169,3 +169,93 @@ func TestCLIContractDoctorMissingOrInvalidManagedStore(t *testing.T) {
 	r = readDoctor(t, c, 2, "doctor", "--json")
 	requireDoctorCheck(t, r, "storage.repository", "fail", "MANAGED_REPO_CORRUPT")
 }
+
+func TestCLIContractDoctorMissingGit(t *testing.T) {
+	c := fixture(t)
+	code, out, stderr := c.callWithEnv([]string{"PATH=" + t.TempDir()}, nil, "doctor", "--json")
+	var r doctorReport
+	if code != 2 || stderr != "" || json.Unmarshal(out, &r) != nil {
+		t.Fatalf("doctor with missing Git: %d %q %q", code, out, stderr)
+	}
+	requireDoctorCheck(t, r, "environment.git", "fail", "GIT_UNAVAILABLE")
+	requireDoctorCheck(t, r, "configuration.context", "skip", "PREREQUISITE_UNAVAILABLE")
+}
+
+func TestCLIContractDoctorLinkedWorktreeAndTrackedLocalConfig(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	created := c.mustCall(t, []byte("Shared worklog\n"), "create", "Notes/shared.md", "--json")
+	c.git(t, "add", ".awl/project.yaml", ".gitignore")
+	c.git(t, "commit", "-q", "-m", "fixture project")
+	linked := c
+	linked.Source = filepath.Join(filepath.Dir(c.Source), "linked")
+	c.git(t, "worktree", "add", "-q", "-b", "linked", linked.Source)
+	r := readDoctor(t, linked, 0, "doctor", "--json")
+	if r.Project != "demo" || r.Commit != created.Commit {
+		t.Fatalf("linked worktree did not resolve shared store: %+v", r)
+	}
+	// A tracked optional local path is unsafe even if it is absent from
+	// the working tree and the ordinary resolver accepts the binding.
+	local := filepath.Join(linked.Source, ".awl", "local.yaml")
+	if err := os.WriteFile(local, []byte("fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	linked.git(t, "add", "-f", ".awl/local.yaml")
+	if err := os.Remove(local); err != nil {
+		t.Fatal(err)
+	}
+	r = readDoctor(t, linked, 2, "doctor", "--json")
+	requireDoctorCheck(t, r, "configuration.gitignore", "fail", "LOCAL_CONFIG_CONFLICT")
+}
+
+func TestCLIContractDoctorCheckpointIsLocalObservation(t *testing.T) {
+	remote := syncTestBareRemote(t)
+	c := syncTestProject(t, remote, "worklogs/api")
+	first := syncTestStatus(t, c, "published")
+	created := c.mustCall(t, []byte("# Offline edit\n"), "create", "Notes/offline.md", "--json")
+	// Remove access to the disposable remote; doctor must not contact it.
+	if err := os.Rename(remote, remote+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	r := readDoctor(t, c, 0, "doctor", "--json")
+	if r.RemoteBranch != "worklogs/api" || r.VerifiedRemoteCommit != first.RemoteCommit || r.Commit != created.Commit || r.Readiness.Sync != "not_checked" {
+		t.Fatalf("doctor misrepresented last verified remote observation: %+v", r)
+	}
+	requireDoctorCheck(t, r, "remote.checkpoint", "pass", "")
+	requireDoctorCheck(t, r, "remote.connectivity", "skip", "NOT_REQUESTED")
+	p, err := resolveFromFixture(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncTestGit(t, "--git-dir="+p.GitDir, "update-ref", "-d", managedRef)
+	r = readDoctor(t, c, 2, "doctor", "--json")
+	requireDoctorCheck(t, r, "storage.revision", "fail", "MANAGED_REPO_CORRUPT")
+}
+
+func TestCLIContractDoctorUnsafeConfigurationAndPromisorStore(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	projectFile := filepath.Join(c.Source, ".awl", "project.yaml")
+	if err := os.Rename(projectFile, projectFile+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(projectFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := readDoctor(t, c, 2, "doctor", "--json")
+	requireDoctorCheck(t, r, "configuration.binding", "fail", "UNSAFE_PATH")
+	if err := os.Remove(projectFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(projectFile+".saved", projectFile); err != nil {
+		t.Fatal(err)
+	}
+	p, err := resolveFromFixture(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncTestGit(t, "--git-dir="+p.GitDir, "config", "remote.fixture.promisor", "true")
+	r = readDoctor(t, c, 2, "doctor", "--json")
+	requireDoctorCheck(t, r, "storage.repository", "fail", "MANAGED_REPO_UNSUPPORTED")
+	requireDoctorCheck(t, r, "storage.revision", "skip", "PREREQUISITE_UNAVAILABLE")
+}

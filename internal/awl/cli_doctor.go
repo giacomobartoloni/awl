@@ -40,6 +40,7 @@ type doctorReport struct {
 	Project              string          `json:"project,omitempty"`
 	Commit               string          `json:"commit,omitempty"`
 	Tree                 string          `json:"document_tree,omitempty"`
+	RemoteBranch         string          `json:"remote_branch,omitempty"`
 	VerifiedRemoteCommit string          `json:"verified_remote_commit,omitempty"`
 	Readiness            doctorReadiness `json:"readiness"`
 	Checks               []doctorCheck   `json:"checks"`
@@ -61,15 +62,21 @@ func (r *doctorReport) add(id, status, code, message, suggestion string) {
 }
 
 func (r *doctorReport) skipProject(reason string) {
-	for _, id := range []string{"configuration.binding", "configuration.gitignore", "environment.identity", "storage.repository", "storage.revision", "remote.configuration", "remote.checkpoint"} {
-		r.add(id, "skip", "PREREQUISITE_UNAVAILABLE", reason, "")
-	}
+	r.add("configuration.binding", "skip", "PREREQUISITE_UNAVAILABLE", reason, "")
+	r.skipBindingDependents(reason)
 }
 
 func (c *cli) commandDoctor(fs *flag.FlagSet, args []string) int {
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable diagnostic report")
 	if e := fs.Parse(args); e != nil || fs.NArg() != 0 {
-		return c.emitError(fail("USAGE", "doctor accepts only --json"))
+		err := fail("USAGE", "doctor accepts only --json")
+		if c.errorJSONSeen && c.errorJSON {
+			if exit := c.encode(result{Status: "error", Error: coded(err)}); exit != 0 {
+				return exit
+			}
+			return 2
+		}
+		return c.emitError(err)
 	}
 	r := inspectDoctor(c.explicit)
 	if c.jsonOut {
@@ -171,7 +178,8 @@ func (r *doctorReport) inspect(explicit string) {
 	}
 	p, err := resolve(explicit)
 	if err != nil {
-		r.bindingFailure(coded(err).Code, "Current project configuration or managed storage could not be resolved safely.")
+		code := coded(err).Code
+		r.bindingFailure(code, doctorBindingMessage(code))
 		return
 	}
 	r.Project = p.Slug
@@ -203,6 +211,31 @@ func (r *doctorReport) contextFailure(message string) {
 	r.add("configuration.context", "fail", "PROJECT_NOT_RESOLVED", message, "Check the current source Git repository and requested project.")
 	r.Readiness = doctorReadiness{"blocked", "blocked", "blocked"}
 	r.skipProject("Source project could not be resolved.")
+}
+
+// Preserve the resolver's domain code without exposing its raw error message
+// (which may contain values from configuration or Git subprocess output).
+func doctorBindingMessage(code string) string {
+	switch code {
+	case "PROJECT_CONFLICT":
+		return "Source configuration disagrees with the canonical binding (slug, remote URL or branch)."
+	case "PROJECT_NOT_RESOLVED":
+		return "Requested project does not match the current source project."
+	case "PROJECT_NOT_INITIALIZED":
+		return "Source project configuration or canonical binding is missing."
+	case "INVALID_CONFIG", "INVALID_REMOTE", "INVALID_REMOTE_BRANCH":
+		return "Project configuration or local binding contains unsupported or invalid values."
+	case "LOCAL_CONFIG_CONFLICT":
+		return "Optional local.yaml entry point conflicts with canonical binding or Git tracking."
+	case "LOCAL_CONFIG_NOT_IGNORED":
+		return "Optional local.yaml symlink is not protected by an effective Git-ignore rule."
+	case "MANAGED_REPO_MISSING":
+		return "Configured managed repository is missing or inaccessible."
+	case "UNSAFE_PATH":
+		return "A configuration or managed storage path is unsafe."
+	default:
+		return "Current project configuration or managed storage could not be resolved safely."
+	}
 }
 
 func (r *doctorReport) bindingFailure(code, message string) {
@@ -273,6 +306,15 @@ func (r *doctorReport) inspectStorage(p project) bool {
 		r.add("storage.revision", "skip", "PREREQUISITE_UNAVAILABLE", "Managed repository unavailable.", "")
 		return false
 	}
+	// An ordinary AWL store is not a partial clone. Reject promisor settings
+	// before touching objects, including on Git versions without
+	// GIT_NO_LAZY_FETCH support.
+	_, promisorErr := doctorGit(p.GitDir, "config", "--get-regexp", "^(extensions\\.partialclone|remote\\..*\\.promisor)$")
+	if !gitExitCode(promisorErr, 1) {
+		r.add("storage.repository", "fail", "MANAGED_REPO_UNSUPPORTED", "Managed repository has promisor settings or its Git configuration could not be checked.", "Inspect the managed repository without downloading objects or recreating history.")
+		r.add("storage.revision", "skip", "PREREQUISITE_UNAVAILABLE", "Managed repository could not be checked safely.", "")
+		return false
+	}
 	r.add("storage.repository", "pass", "", "Managed bare Git repository is accessible.", "")
 	head, err := doctorGit(p.GitDir, "rev-parse", "--verify", managedRef)
 	if err == nil && validGitOID(head) {
@@ -283,7 +325,7 @@ func (r *doctorReport) inspectStorage(p project) bool {
 				treeKind, treeKindErr := doctorGit(p.GitDir, "cat-file", "-t", tree)
 				if treeKindErr == nil && treeKind == "tree" {
 					r.Commit, r.Tree = head, tree
-					r.add("storage.revision", "pass", "", "Managed head commit and root tree are readable.", "")
+					r.add("storage.revision", "pass", "", "Managed head commit and root tree objects have the expected types.", "")
 					return true
 				}
 			}
@@ -298,6 +340,7 @@ func (r *doctorReport) inspectRemote(p project, storageOK bool) {
 		r.add("remote.configuration", "warn", "REMOTE_NOT_CONFIGURED", "No remote configured; local-only operation is supported.", "Configure a remote only if sharing is intended.")
 		r.Readiness.Sync = "not_configured"
 	} else {
+		r.RemoteBranch = p.RemoteBranch
 		r.add("remote.configuration", "pass", "", "A remote URL and branch are configured.", "")
 	}
 	if !storageOK {
@@ -334,6 +377,9 @@ func writeDoctorText(w io.Writer, r doctorReport) {
 	}
 	if r.Commit != "" {
 		fmt.Fprintf(w, "local_commit: %s\ndocument_tree: %s\n", r.Commit, r.Tree)
+	}
+	if r.RemoteBranch != "" {
+		fmt.Fprintf(w, "remote_branch: %q\n", r.RemoteBranch)
 	}
 	if r.VerifiedRemoteCommit != "" {
 		fmt.Fprintf(w, "verified_remote_commit: %s\n", r.VerifiedRemoteCommit)
