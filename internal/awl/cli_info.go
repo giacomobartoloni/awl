@@ -23,7 +23,7 @@ func infoForCommand(name string) (string, bool) {
 	case "sync":
 		return "Usage: awl [--project SLUG] sync [--json]\n\nFetch and synchronize with the configured Git remote branch.\nOnly safe fast-forward updates, first publication and pristine-bootstrap adoption are supported.\nDivergent histories are rejected without modifying accepted local commits.\nNo merge, unrelated-history flag, force push or daemon is available.\n  --json       Machine-readable sync status and Git commit IDs\n\nExample:\n  awl sync --json\n", true
 	case "recover":
-		return "Usage: awl [--project SLUG] recover [--json]\n\nRebuild missing managed storage from the existing configured remote branch.\nNever push, overwrite storage, or change configuration. Local-only commits are lost; continuity with the lost checkpoint cannot be established.\n  --json       Machine-readable recovery result or error\n\nExample:\n  awl recover --json\n", true
+		return "Usage: awl [--project SLUG] recover [--json]\n\nRebuild missing managed storage from the existing configured remote branch.\nCreate missing storage parents when the existing path is safe.\nNever push, overwrite storage, or change configuration. Local-only commits are lost; continuity with the lost checkpoint cannot be established.\n  --json       Machine-readable recovery result or error\n\nExample:\n  awl recover --json\n", true
 	case "ls":
 		return "Usage: awl [--project SLUG] ls [DIRECTORY] [--json]\n\nList sorted project-relative Markdown paths from the managed worklog.\n  DIRECTORY    Optional project-relative directory filter\n  --json       Return status, project, revision, and paths\n\nExample:\n  awl ls Activities --json\n", true
 	case "read":

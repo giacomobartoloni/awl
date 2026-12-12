@@ -180,7 +180,7 @@ func (r *doctorReport) inspect(explicit string) {
 	if err != nil {
 		code := coded(err).Code
 		r.bindingFailure(code, doctorBindingMessage(code))
-		if code == "MANAGED_REPO_MISSING" && p.Remote != "" && validateRepoDir(p.GitDir, p.Root, p.Common) == nil {
+		if code == "MANAGED_REPO_MISSING" && p.Remote != "" && canSuggestRecovery(p) {
 			for i := range r.Checks {
 				if r.Checks[i].ID == "configuration.binding" {
 					r.Checks[i].Suggestion = "Run awl recover to restore the configured remote history. Local-only commits and the previous checkpoint cannot be recovered; remote availability is unchecked."

@@ -68,20 +68,34 @@ func recoverManaged(explicit string) (project, string, error) {
 	if err != nil {
 		return project{}, "", err
 	}
+	if !validRecoveryPath(p) {
+		return project{}, "", fail("RECOVERY_UNSAFE_PATH", "recover requires a clean absolute storage path outside the source worktree and its Git directory")
+	}
+	if p.Remote == "" {
+		// Preserve the diagnostic for an already initialized local store.
+		if err := recoveryDestination(p); err != nil {
+			return project{}, "", err
+		}
+		return project{}, "", fail("REMOTE_NOT_CONFIGURED", "recover requires a configured remote branch")
+	}
+	parent, err := openRecoveryParent(filepath.Dir(p.GitDir), true, p.Root, p.Common)
+	if err != nil {
+		return project{}, "", err
+	}
+	defer parent.close()
 	if err := recoveryDestination(p); err != nil {
 		return project{}, "", err
 	}
-	if p.Remote == "" {
-		return project{}, "", fail("REMOTE_NOT_CONFIGURED", "recover requires a configured remote branch")
-	}
-	if err := validateRepoDir(p.GitDir, p.Root, p.Common); err != nil {
+	if err := parent.recheck(); err != nil {
 		return project{}, "", err
 	}
 
-	// Stage on the destination filesystem, with a unique private name.
-	stage, err := os.MkdirTemp(filepath.Dir(p.GitDir), ".awl-recover-")
+	// Git works in private scratch space independently of the bound path.
+	// Installation copies the verified store into a sibling on the destination
+	// filesystem using the pinned parent.
+	stage, err := os.MkdirTemp("", "awl-recover-")
 	if err != nil {
-		return project{}, "", fail("RECOVERY_STAGE_FAILED", "cannot create private recovery directory")
+		return project{}, "", fail("RECOVERY_STAGE_FAILED", "recover cannot create private scratch storage")
 	}
 	defer os.RemoveAll(stage)
 	staged := p
@@ -114,34 +128,30 @@ func recoverManaged(explicit string) (project, string, error) {
 	if _, err := gitText(stage, nil, nil, "update-ref", managedRef, oid); err != nil {
 		return project{}, "", err
 	}
-	if err := verifyRemote(staged, oid); err != nil {
-		switch coded(err).Code {
-		case "SYNC_OUTCOME_UNKNOWN":
-			return project{}, "", fail("SYNC_OUTCOME_UNKNOWN", "remote confirmation unavailable; no storage installed; retry recover")
-		case "SYNC_REMOTE_CHANGED":
-			return project{}, "", fail("SYNC_REMOTE_CHANGED", "remote branch moved during recovery; retry recover")
-		default:
-			return project{}, "", err
-		}
-	}
-	// Recheck configuration in case it was edited outside the CLI.
-	current, err := resolveBinding(explicit)
-	if err != nil {
+	// The checkpoint remains private until the remote tip and binding have
+	// been confirmed again, after copying to the destination filesystem.
+	if err := checkpointRemote(staged, oid); err != nil {
 		return project{}, "", err
 	}
-	if current != p {
-		return project{}, "", fail("PROJECT_CONFLICT", "project binding changed during recovery")
-	}
-	if err := validateRepoDir(p.GitDir, p.Root, p.Common); err != nil {
-		return project{}, "", err
-	}
-	// Plain os.Rename can replace an empty directory on Unix. Publish
-	// exclusively, even if an external process creates the path meanwhile.
-	if err := publishRecoveredStore(stage, p.GitDir); err != nil {
-		if _, e := os.Lstat(p.GitDir); e == nil {
-			return project{}, "", fail("RECOVERY_DESTINATION_EXISTS", "managed storage appeared during recovery; it was not replaced")
+	confirm := func() error {
+		actual, err := remoteHead(staged)
+		if err != nil {
+			return fail("SYNC_OUTCOME_UNKNOWN", "remote confirmation unavailable; no storage installed; retry recover")
 		}
-		return project{}, "", fail("RECOVERY_INSTALL_FAILED", "cannot install recovered storage without replacing an existing path")
+		if actual != oid {
+			return fail("SYNC_REMOTE_CHANGED", "remote branch moved during recovery; retry recover")
+		}
+		current, err := resolveBinding(explicit)
+		if err != nil {
+			return err
+		}
+		if current != p {
+			return fail("PROJECT_CONFLICT", "project binding changed during recovery")
+		}
+		return nil
+	}
+	if err := parent.install(stage, filepath.Base(p.GitDir), confirm); err != nil {
+		return project{}, "", err
 	}
 	return p, oid, nil
 }

@@ -34,7 +34,7 @@ Prefer text for direct comprehension; use `--json` for structured metadata, exac
 
 ## Missing managed storage
 
-If doctor reports `MANAGED_REPO_MISSING` for an initialized project, do not bootstrap, rebind or sync as a repair. Check `awl help recover` (introduced in v0.5.0), verify the intended configured remote independently and obtain authorization. Recovery reads without pushing, refuses existing storage, cannot restore local-only history and reports `continuity: unproven`. Read the recovery reference first; verify with doctor, ls and relevant reads before separately authorized sync.
+If doctor reports `MANAGED_REPO_MISSING` for an initialized project, do not bootstrap, rebind or sync as a repair. Check `awl help recover` (introduced in v0.5.0), verify the intended configured remote independently and obtain authorization. Current builds recreate missing storage parents below an existing safe directory. Recovery reads without pushing, refuses existing storage, cannot restore local-only history and reports `continuity: unproven`. Read the recovery reference first; verify with doctor, ls and relevant reads before separately authorized sync.
 
 ## Limits
 
