@@ -2,46 +2,62 @@
 
 # awl
 
-### Keep a clear log of the work done by your team's coding agents.
+### Persistent worklogs for coding agents.
 
-**A local-first CLI for recording agent work across projects, sessions, and team handoffs.**
+**A local-first CLI for recording, versioning, and sharing coding-agent work in Markdown.**
 
+[![Release](https://img.shields.io/github/v/release/giacomobartoloni/awl)](https://github.com/giacomobartoloni/awl/releases/latest)
+[![Homebrew](https://img.shields.io/badge/Homebrew-tap-FBB040?logo=homebrew&logoColor=black)](https://github.com/giacomobartoloni/homebrew-tap)
 [![Go checks](https://github.com/giacomobartoloni/awl/actions/workflows/go.yml/badge.svg)](https://github.com/giacomobartoloni/awl/actions/workflows/go.yml)
-![Go 1.23+](https://img.shields.io/badge/Go-1.23%2B-00ADD8?logo=go&logoColor=white)
 ![Experimental](https://img.shields.io/badge/status-experimental-ffb347)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
-[Install](#installation) · [Get started](#quick-start) · [Commands](#the-cli-today) · [Design](#how-it-works) · [Status](#project-status)
+[Install](#installation) · [Quick start](#quick-start) · [Agent skill](#use-with-coding-agents) · [Commands](#command-reference) · [Status](#project-status)
 
 </div>
 
----
+```sh
+brew install giacomobartoloni/tap/awl
+```
 
-## Keep your team's agent work visible.
+## Why awl?
 
-When several coding agents contribute to a project, it's easy to lose track of **what each agent worked on, why changes were made, what decisions were taken, and what still needs doing**. That context matters for reviews, handoffs, and future sessions.
+Coding agents work across sessions, projects, and handoffs. Their findings, decisions, and unfinished tasks can get lost when a session ends or a different agent takes over.
 
-**`awl` (AgentWorklog CLI)** helps a team maintain a clear, durable **work log of coding-agent activity**. It provides explicit commands to create, read, and update project-scoped Markdown records: activities, notes, plans, decisions, or other documents your team uses.
+`awl` (AgentWorklog CLI) provides a controlled, project-scoped worklog that people and agents can read and update explicitly. It is not a prescribed Markdown worklog format or a chat-history collector.
 
-The records remain plain Markdown with YAML frontmatter, readable by people and agents alike. `awl` works locally and is independent of any particular coding-agent harness. **Automatic session capture and background synchronization are not implemented**; agents record their work through explicit CLI operations, and a first explicit fast-forward-only Git sync is available.
+- **Keep context across sessions.** Record activities, findings, decisions, plans, and follow-ups as plain Markdown with optional YAML frontmatter.
+- **Work locally.** Read and write without a network connection; a separate managed Git repository stores document history and audit information.
+- **Make targeted changes.** Create without overwriting, replace one exact body match, and change supported metadata without rewriting unrelated content.
+- **Share deliberately.** Synchronize with a configured Git remote using explicit, fast-forward-only operations.
+- **Use any agent harness.** Text output, optional JSON responses, request IDs, and a reusable agent skill support predictable CLI workflows.
 
-## The idea, in four lines
-
-- **One work log for each project.** Keep activities, decisions, plans, and follow-ups organized so teammates can understand an agent's work.
-- **Plain Markdown, always.** Records stay readable outside `awl`, with YAML frontmatter for useful metadata.
-- **Safer, explicit edits.** Create without overwriting, replace a unique body match, and update supported metadata with targeted commands.
-- **Agent-friendly automation.** Readable text outcomes, optional structured JSON, request IDs, audit information, and visible failures help agents work predictably.
+> [!IMPORTANT]
+> `awl` is experimental. Evaluate it with disposable projects and noncritical documents, keep independent backups, and do not assume production-grade durability or automatic conflict resolution.
 
 ## Installation
 
-> [!IMPORTANT]
-> `awl` is **experimental**. No public GitHub Release has been published yet. Prebuilt archive installation will be available after the first tagged release; until then, build from source or use Go's install command. Use disposable projects and noncritical documents when evaluating it.
+### Homebrew (macOS and Linux)
 
-**Before installing:** Review the [full prerequisites](docs/installation.md#prerequisites). Precompiled binaries do not require the Go toolchain.
+```sh
+brew install giacomobartoloni/tap/awl
+awl --version
+```
 
-### Prebuilt archives (after the first release)
+The [Homebrew tap](https://github.com/giacomobartoloni/homebrew-tap) installs checksum-pinned official release archives for macOS and Linux (ARM64 and x86-64). It depends on Git; Go is not required.
 
-Download the matching archive and `checksums.txt` from the **same** [GitHub Release](https://github.com/giacomobartoloni/awl/releases):
+To upgrade to the version currently available in the tap:
+
+```sh
+brew update
+brew upgrade giacomobartoloni/tap/awl
+```
+
+The tap is updated through reviewed pull requests after releases are published, so a new release may not be immediately available through Homebrew.
+
+### Prebuilt binaries
+
+Download the appropriate archive and `checksums.txt` from the same [GitHub Release](https://github.com/giacomobartoloni/awl/releases). Verify the SHA-256 digest before extracting and install the executable into a user-controlled directory on `PATH`.
 
 | Platform | Archive suffix |
 | --- | --- |
@@ -51,170 +67,205 @@ Download the matching archive and `checksums.txt` from the **same** [GitHub Rele
 | Linux ARM64 | `linux_arm64.tar.gz` |
 | Windows x86-64 | `windows_amd64.zip` |
 
-Archive names follow `awl_VERSION_OS_ARCH.tar.gz` (or `.zip` on Windows), where `VERSION` omits the leading `v` from the release version. **Replace `ARCHIVE`** in the commands below with your downloaded archive's base filename (without the `.tar.gz` or `.zip` extension).
+Prebuilt binaries require Git on `PATH`, not the Go toolchain. macOS release binaries are not yet signed or notarized; follow platform and organizational security policies. The build matrix is not a certification of all operations on every platform.
 
-**macOS / Linux:**
-
-```sh
-# Compare this SHA-256 hash with ARCHIVE's entry in checksums.txt:
-shasum -a 256 ARCHIVE.tar.gz  # macOS
-# sha256sum ARCHIVE.tar.gz     # Linux
-
-tar -xzf ARCHIVE.tar.gz
-mkdir -p "$HOME/.local/bin"
-install -m 755 awl "$HOME/.local/bin/awl"
-export PATH="$HOME/.local/bin:$PATH"
-awl --version
-```
-
-**Windows (PowerShell):**
-
-```powershell
-# Compare this SHA-256 hash with the ZIP's entry in checksums.txt:
-Get-FileHash .\ARCHIVE.zip -Algorithm SHA256
-
-New-Item -ItemType Directory -Force "$HOME\bin" | Out-Null
-Expand-Archive -LiteralPath .\ARCHIVE.zip -DestinationPath "$HOME\bin"
-$env:Path = "$HOME\bin;$env:Path"
-awl --version
-```
-
-These `PATH` changes apply only to the current terminal session; configure your shell or user `PATH` for subsequent sessions. Verify `awl --help` after installation and check the [runtime prerequisites](docs/installation.md#prerequisites). Release archives are not yet signed or notarized on macOS; follow the operating system's security policies rather than bypassing them.
+See the [installation guide](docs/installation.md) for checksum verification, extraction, prerequisites, and platform-specific notes.
 
 ### Install with Go
 
-If Go 1.23+ is installed:
+With Go 1.23 or later:
 
 ```sh
 go install github.com/giacomobartoloni/awl/cmd/awl@latest
 ```
 
-Add Go's binary directory (typically `$(go env GOPATH)/bin`) to `PATH`. Source-installed builds may show Go module or development version metadata in `awl --version`. To use a specific published tag when releases exist, replace `@latest` with `@vX.Y.Z`.
+Make sure the Go binary installation directory (`GOBIN`, or `$(go env GOPATH)/bin` when `GOBIN` is unset) is on `PATH`. Pin a published version with `@vX.Y.Z` instead of `@latest` if needed. Source installations may report Go module or development version metadata.
 
-### Build from a checkout
+### Build from source
 
-Download the source from the [project repository](https://github.com/giacomobartoloni/awl), open a terminal in the extracted project root, and run:
+From a checkout of this repository, using a POSIX-compatible shell:
 
 ```sh
 mkdir -p ./bin
 go build -o ./bin/awl ./cmd/awl
 export PATH="$(pwd)/bin:$PATH"
-awl --help
 ```
 
-See [detailed installation notes](docs/installation.md) for prerequisites, checksum checks, supported build targets and maintainer release steps. Homebrew, Scoop, WinGet and Linux package repositories are **not published** by this PR.
+### Verify your setup
+
+```sh
+git --version
+awl --version
+awl --help
+awl doctor
+```
+
+`doctor` performs read-only local diagnostics and works before project initialization. It does not repair configuration, certify storage integrity, or test remote connectivity. Inspect its individual checks and readiness, not only its exit code.
 
 ## Quick start
 
-> [!IMPORTANT]
-> `awl` is still experimental. Use a test project and noncritical documents while exploring it.
+Run the following examples from an existing, disposable source Git repository with a configured Git author name and email. The examples use a POSIX-compatible shell; see the PowerShell alternative below for creating the document on Windows.
 
-Install `awl` using one of the methods above, and follow the [project setup prerequisites](docs/installation.md#prerequisites). Then, from an **existing project repository** with author identity configured:
+### 1. Initialize the worklog
 
 ```sh
-cd /path/to/your/project
-
-# Explicitly initialize a separate managed Markdown store.
-awl init --slug my-project
-
-# Add a Markdown document (stdin is the default input).
-printf '# First note\n\nSomething worth remembering.\n' | \
-  awl create Notes/first-note.md --request-id first-note-001
-
-# Explore the managed documents.
-awl ls
-awl read Notes/first-note.md
+awl doctor
+awl init
 ```
 
-The project directory supplies **context**; the activity records live in a **separate managed local document store**, not among the project's source files.
+`init` infers the project slug; use `awl init --slug my-project` to set it explicitly. It creates a separate managed Git store and project configuration. It may add a rule for `.awl/local.yaml` to the source `.gitignore`; use `--no-update-gitignore` to opt out. It does not stage or commit source files. Initialize only when you intend to change project configuration.
 
-`awl init` ensures `.awl/local.yaml` is Git-ignored by default, adding only that rule to the source `.gitignore` when no effective ignore rule exists. The shared `.awl/project.yaml` remains versionable; the personal binding lives in Git's common directory, and the optional `.awl/local.yaml` symlink is not created automatically. Use `awl init --no-update-gitignore` to leave `.gitignore` untouched. Initialization never ignores the entire `.awl/` directory or stages or commits files.
+### 2. Record an activity
 
-Optional setup for a shared team Git repository (configuration only; no fetch or push):
+```sh
+awl create Activities/fix-login.md --request-id fix-login-create-001 <<'EOF'
+---
+status: in_progress
+---
+
+# Fix login validation
+
+## Goal
+Handle expired authentication tokens.
+
+## Findings
+Token expiry must be checked before use.
+EOF
+```
+
+PowerShell alternative (save the same Markdown as a UTF-8 file, then pass its path):
+
+```powershell
+awl create Activities/fix-login.md --input draft.md --request-id fix-login-create-001
+```
+
+The path is relative to the managed worklog, not the source working tree. `Activities/` and `status` are example conventions, not mandatory CLI schemas.
+
+### 3. Record an outcome and retrieve it later
+
+After completing the example task, update its status and verify the document:
+
+```sh
+awl metadata set Activities/fix-login.md /status completed --request-id fix-login-complete-001
+awl ls Activities
+awl read Activities/fix-login.md
+awl ls --json
+```
+
+`read` prints the Markdown itself; `ls` prints document paths. The JSON form of `ls` also exposes the resolved project and revision. To retry an ambiguous write, first inspect the current state and reuse the original request ID with the identical payload.
+
+## Use with coding agents
+
+The reusable [`awl-cli` agent skill](skills/awl-cli/SKILL.md) explains the CLI commands, safe document changes, retry semantics, and how to verify results. Install or expose the skill according to your agent harness; this repository does not provide a universal skill installer.
+
+An example instruction for an agent:
+
+> Inspect the current project worklog before substantive work. Record relevant findings, decisions, and outcomes using awl. Do not initialize or rebind the project without authorization. Check operation results and read back changes before reporting completion.
+
+Worklogs are recorded explicitly. `awl` does not automatically capture agent conversations or sessions, index documents, or retrieve context without being invoked.
+
+## Team collaboration
+
+Agents working in the same source repository or its linked worktrees can use the same local managed worklog. For work across machines, configure an optional shared Git destination:
 
 ```sh
 awl remote add git@example.com:team/worklogs.git --branch worklogs/my-project
+awl sync
 ```
 
-Alternatively use `awl init --slug my-project --remote URL --remote-branch worklogs/my-project` during first-time initialization. Omitting the branch preserves the legacy `awl` default.
+Replace the example URL and branch with the intended destination. `remote add` only configures the target; `sync` performs the explicit exchange. On another machine, initialize an authorized local project with the same project identity and remote target, then synchronize before making changes.
 
-## The CLI today
+`sync` supports first publication to an absent branch, fast-forward publication and import, and adoption from a recognized pristine local bootstrap. A second agent can retrieve the first agent’s published work using `awl sync`, `awl ls`, and `awl read`.
 
-| What you want to do | Command |
-| --- | --- |
-| Explore usage | `awl --help`, `awl help metadata`, `awl --version` |
-| Diagnose local installation and project | `awl doctor [--json]` |
-| Initialize project storage | `awl init [--slug NAME] [--no-update-gitignore]` |
-| List Markdown documents | `awl ls [DIRECTORY]` |
-| Read a document | `awl read Notes/example.md` |
-| Create without overwriting | `awl create Notes/example.md --input draft.md` |
-| Replace a unique body match | `awl edit Notes/example.md --input edit.json` |
-| Move a managed document (without updating links) | `awl move Notes/example.md Plans/example.md` |
-| Read or change YAML frontmatter | `awl metadata get ...` (also `set`, `insert`, `remove`) |
-| Apply ordered operations | `awl apply --input request.json` |
-| Configure a remote Git target | `awl remote add URL [--branch BRANCH]` |
-| Change the remote branch before publication | `awl remote set-branch BRANCH [--json]` |
-| Explicit safe Git synchronization | `awl sync [--json]` |
+**Important limits:** divergent or unrelated meaningful histories are rejected; automatic merges, force pushes, history rewrites, and background synchronization are not supported. Each project has one authoritative remote URL-and-branch target. Separate branches do not provide access isolation. The target must be trusted by the user; its name does not prove project identity.
 
-`awl doctor` checks the local environment, project binding, managed Git revision and locally recorded sync checkpoint without initializing, writing or contacting a remote. It works before initialization; a healthy report does not certify writable storage, full history integrity or remote access.
-
-Plain text is the default for direct human and agent comprehension. Use `--json` for programmatic consumption; raw document reads and path-per-line listings are unchanged. Mutation commands support request IDs for safely recognizing an identical retry; an `apply` request can **partially succeed**, so always inspect its per-operation results. `awl remote add` saves a Git remote URL and optional branch name—it **does not synchronize** anything. The default remote branch is `awl`; a team can choose `worklogs/api` or `worklogs/web` in the same remote Git repository while keeping the histories independent. A project always has one authoritative remote URL-and-branch target. To change only the branch **before its history has been verified by sync**, run `awl remote set-branch worklog/my-project --json`. This changes both project bindings but neither local Git history nor any remote ref, and it performs no network operation. Repeating the same request is a no-op. Once a remote history has been verified, branch changes require an explicit migration not implemented in this increment. Replacing the URL is also unsupported. No per-project access isolation is provided by Git branches; repository access typically covers all branches.
-
-`awl sync` now supports first non-forcing publication to an absent branch, fast-forward publication and import, and adoption from a recognized pristine local bootstrap. It verifies the selected remote ref and preserves acknowledged local commits on errors. **Divergent histories, unrelated meaningful histories, merge commits, history rewrites and `--allow-unrelated-histories` are not supported in this first increment.** A remote target selected on first use is trusted as a user-configured destination; its branch name does not prove project identity.
-
-For exact syntax, payload formats, return codes, and safety rules, see the [CLI command reference](skills/awl-cli/references/commands.md) and [metadata reference](skills/awl-cli/references/metadata.md).
+See the [command reference](skills/awl-cli/references/commands.md) for remote setup and pre-verification branch changes.
 
 ## How it works
 
 ```text
-Your team's project / agent workspace
-                │
-                │ record and review agent work
-                ▼
-           awl CLI
-                │
-                ▼
-     Local managed work log
-       ├── Agent activities and handoffs
-       ├── Notes, plans, and decisions
-       └── Markdown metadata and audit records
+Source Git repository / linked worktrees
+         |  project context (.awl/project.yaml)
+         v
+       awl CLI
+         |  explicit document operations
+         v
+Local managed bare Git repository
+  Markdown + YAML frontmatter + audit history
+         ^
+         |  awl sync (explicit, fast-forward only)
+         v
+Optional shared Git repository / project branch
 ```
 
-The CLI keeps worklog operations explicit and project-scoped. It does **not** require Obsidian, Google Drive, a daemon, or an agent-specific SDK. Teams can adopt their own Markdown conventions for describing an agent's objective, progress, outcome, and next steps.
+The source repository supplies context; its working tree is not the worklog store. `awl` uses a separate managed bare Git repository, normally under the user’s application-data directory. `awl init --repo-dir ABSOLUTE_PATH` can select an exact new, absent storage directory. Direct filesystem mutation of the managed store is not a supported editing interface.
 
-Fully automatic/shared reconciliation and document retrieval remain future directions; the current CLI supports only explicit, fast-forward Git exchange.
+The shared `.awl/project.yaml` remains versionable; the personal binding is stored in the source Git common directory. Linked worktrees resolve the same local store. An optional `.awl/local.yaml` symlink is not created automatically.
+
+No Obsidian, Google Drive, daemon, or agent-specific SDK is required. Plain Markdown is the document format, not a promise that an arbitrary existing vault can be adopted in place. Back up the managed worklog separately from the source repository.
+
+## Command reference
+
+| Task | Command |
+| --- | --- |
+| Inspect the CLI | `awl --help`, `awl help COMMAND`, `awl --version` |
+| Diagnose local setup | `awl doctor [--json]` |
+| Initialize project storage | `awl init [--slug NAME]` |
+| List documents | `awl ls [DIRECTORY]` |
+| Read a document | `awl read Notes/example.md` |
+| Create without overwriting | `awl create Notes/example.md --input draft.md` |
+| Replace one exact body match | `awl edit Notes/example.md --input edit.json` |
+| Move without rewriting links | `awl move Notes/example.md Plans/example.md` |
+| Read YAML metadata | `awl metadata get Notes/example.md /status` |
+| Modify YAML metadata | `awl metadata set Notes/example.md /status completed` (also `insert`, `remove`) |
+| Apply ordered operations | `awl apply --input request.json` |
+| Configure a Git remote | `awl remote add URL [--branch BRANCH]` |
+| Change branch before verified sync | `awl remote set-branch BRANCH` |
+| Synchronize explicitly | `awl sync [--json]` |
+
+Plain text is the default; use `--json` for structured operational responses. Raw Markdown reads and path-per-line listings remain unchanged in plain mode. Metadata mutations support a conservative YAML subset and may reject unsupported layouts. Ordered `apply` operations can partially succeed (exit code 3); inspect every member outcome.
+
+For exact flags, payload formats, exit codes, audit behavior, and safety rules, see the [CLI command reference](skills/awl-cli/references/commands.md) and [metadata reference](skills/awl-cli/references/metadata.md).
 
 ## Project status
 
-**Early-stage / experimental.** The local Go command set, basic document operations, guarded YAML metadata edits, and the [reusable agent skill](skills/awl-cli/SKILL.md) are in the repository. The interface and persistence guarantees may change.
+`awl` is an early-stage, experimental CLI with published releases. The interface and persistence guarantees may change.
 
-**Not implemented yet:** conservative merge for divergent or unrelated meaningful histories, automatic background synchronization, and integrated document search/indexing. Hardening for crash/power-loss recovery, concurrency edge cases, and platform support remains open. A cross-platform GitHub Releases packaging workflow is under review; no public release has been published. No production durability guarantee is claimed.
+| Available today | Not implemented / not certified |
+| --- | --- |
+| Local Git-backed Markdown operations and audit history | Automatic session capture and background sync |
+| Guarded YAML metadata edits and request replay | Document search, indexing, and integrated retrieval |
+| Explicit fast-forward-only Git sync | Merge/reconciliation of divergent histories |
+| Local diagnostics and reusable agent skill | Production-grade durability and full cross-platform operation coverage |
+| GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
 
-If you are evaluating `awl`, use disposable data first and keep independent backups of anything important.
+See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for published versions and changes. Crash recovery, concurrency edge cases, and platform hardening remain open areas of work.
 
-## Dig deeper
+## Documentation
 
-- [Core requirements](docs/requirements/core-requirements.md) — goals, constraints, and proposed product behavior.
-- [Document operation contract](docs/requirements/document-operation-contract.md) — detailed operation semantics and safety boundaries.
-- [Architecture decision: modular monolith](docs/adr/0001-modular-monolith.md) — why a focused CLI comes first.
-- [Local-first storage evaluation](docs/architecture/2026-10-23-local-first-storage-evaluation.md) — evidence behind the current approach.
-- [Synchronization design proposal](docs/architecture/2026-11-06-sync-backends-and-transports-design-proposal.md) — future directions, **not** shipped features.
-- [Agent skill](skills/awl-cli/SKILL.md) — usage guidance for compatible coding-agent workflows (installation is harness-specific).
+**Users and agents**
+
+- [Installation and prerequisites](docs/installation.md)
+- [CLI command reference](skills/awl-cli/references/commands.md)
+- [YAML metadata reference](skills/awl-cli/references/metadata.md)
+- [Reusable agent skill](skills/awl-cli/SKILL.md)
+
+**Contributors and design**
+
+- [Document operation contract](docs/requirements/document-operation-contract.md)
+- [Project configuration and worktree resolution](docs/design/2026-11-04-project-config-and-worktree-resolution.md)
+- [Remote branch reconfiguration](docs/design/2026-11-17-remote-branch-reconfiguration.md)
+- [Core requirements (proposed revision)](docs/requirements/core-requirements.md)
+- [Architecture decision: modular monolith](docs/adr/0001-modular-monolith.md)
+- [Local-first storage evaluation](docs/architecture/2026-10-23-local-first-storage-evaluation.md)
+- [Synchronization design proposal](docs/architecture/2026-11-06-sync-backends-and-transports-design-proposal.md) — proposed directions, not shipped features.
 
 ## Contributing
 
-`awl` is open source and still taking shape. Bug reports, reproducible edge cases, documentation improvements, and focused proposals are useful—especially around data integrity, Markdown/YAML compatibility, and agent-friendly CLI behavior.
+Bug reports, reproducible edge cases, documentation improvements, and focused proposals are welcome, especially around data integrity, Markdown/YAML compatibility, and agent-friendly CLI behavior.
 
-Start with a [GitHub issue](https://github.com/giacomobartoloni/awl/issues) or a small pull request. For behavior changes, please distinguish implemented behavior from proposed design and include verification where possible.
+Open a [GitHub issue](https://github.com/giacomobartoloni/awl/issues) or a focused pull request. Distinguish implemented behavior from proposed design and include verification for changes. For Go development, use Go 1.23 or later and run `go test ./...` from the repository root.
 
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0**. See [LICENSE](LICENSE).
-
----
-
-<div align="center">
-
-**Keep the agent work visible. Keep the context. Keep it in Markdown.**
-
-</div>
