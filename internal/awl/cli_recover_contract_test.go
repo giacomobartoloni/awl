@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -16,7 +17,7 @@ func recoveryError(t *testing.T, c testCLI, code string) {
 	t.Helper()
 	exit, out, stderr := c.call(nil, "recover", "--json")
 	var r result
-	if exit != 2 || stderr != "" || json.Unmarshal(out, &r) != nil || r.Error == nil || r.Error.Code != code {
+	if exit != 2 || stderr != "" || json.Unmarshal(out, &r) != nil || r.Error == nil || r.Error.Code != code || strings.Contains(r.Error.Message, "--repo-dir") {
 		t.Fatalf("recover wanted %s: %d %q %q", code, exit, out, stderr)
 	}
 }
@@ -34,12 +35,16 @@ func missingRecoveryStore(t *testing.T, c testCLI) string {
 }
 
 func TestCLIContractRecoverRemoteHistory(t *testing.T) {
-	for _, linked := range []bool{false, true} {
-		name := "root"
-		if linked {
-			name = "linked"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing int
+		linked  bool
+	}{
+		{"existing-parent", 0, false},
+		{"missing-repos", 1, false},
+		{"missing-storage-chain-linked", 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			url := syncTestBareRemote(t)
 			c := syncTestProject(t, url, "worklog/demo")
 			body := []byte("# Recovered document\n")
@@ -60,6 +65,7 @@ func TestCLIContractRecoverRemoteHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			dest := missingRecoveryStore(t, c)
+			missing := removeRecoveryParents(t, dest, tc.missing)
 			remoteBefore := doctorSnapshot(t, url)
 			r := readDoctor(t, c, 2, "doctor", "--json")
 			requireDoctorCheck(t, r, "configuration.binding", "fail", "MANAGED_REPO_MISSING")
@@ -77,18 +83,29 @@ func TestCLIContractRecoverRemoteHistory(t *testing.T) {
 				t.Fatal("ordinary init must not recreate missing storage")
 			}
 			run := c
-			if linked {
+			if tc.linked {
 				run.Source = filepath.Join(filepath.Dir(c.Source), "linked")
 				c.git(t, "worktree", "add", "-b", "recovery-test", run.Source)
 			}
+			for _, parent := range missing {
+				if _, err := os.Lstat(parent); !os.IsNotExist(err) {
+					t.Fatalf("diagnostic or init created %s: %v", parent, err)
+				}
+			}
 			got := run.mustCall(t, nil, "recover", "--json")
+			for _, parent := range missing {
+				info, err := os.Lstat(parent)
+				if err != nil || !info.IsDir() || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+					t.Fatalf("expected a private directory at %s: %v %v", parent, info, err)
+				}
+			}
 			if got.Status != "recovered" || got.Commit != published.Commit || got.RemoteCommit != published.Commit || got.RemoteBranch != "worklog/demo" || got.Continuity != "unproven" || got.Warning == "" {
 				t.Fatalf("bad recovery result: %+v", got)
 			}
 			if !bytes.Equal(c.read(t, "Notes/one.md"), body) {
 				t.Fatal("document was not restored")
 			}
-			if exit, out, _ := run.call(nil, "ls"); exit != 0 || !bytes.Contains(out, []byte("Notes/two.md")) || bytes.Contains(out, []byte("Notes/local.md")) {
+			if exit, out, _ := run.call(nil, "ls", "--json"); exit != 0 || !bytes.Contains(out, []byte("Notes/two.md")) || bytes.Contains(out, []byte("Notes/local.md")) {
 				t.Fatalf("unexpected restored listing: %d %q", exit, out)
 			}
 			replayed := run.mustCall(t, body, "create", "Notes/one.md", "--request-id", "recover-one", "--json")
@@ -117,12 +134,70 @@ func TestCLIContractRecoverRemoteHistory(t *testing.T) {
 	}
 }
 
+func removeRecoveryParents(t *testing.T, dest string, count int) []string {
+	t.Helper()
+	var missing []string
+	for parent := filepath.Dir(dest); len(missing) < count; parent = filepath.Dir(parent) {
+		missing = append(missing, parent)
+	}
+	if len(missing) != 0 {
+		if err := os.RemoveAll(missing[len(missing)-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return missing
+}
+
+func TestCLIContractRecoverUnsafeParents(t *testing.T) {
+	url := syncTestBareRemote(t)
+	c := syncTestProject(t, url, "worklog/demo")
+	dest := missingRecoveryStore(t, c)
+	parent := filepath.Dir(dest)
+	removeRecoveryParents(t, dest, 1)
+	target := t.TempDir()
+	if err := os.Symlink(target, parent); err == nil {
+		recoveryError(t, c, "RECOVERY_UNSAFE_PATH")
+		if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+			t.Fatalf("recover wrote through a symlink: %v %v", entries, err)
+		}
+		if err := os.Remove(parent); err != nil {
+			t.Fatal(err)
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(parent, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recoveryError(t, c, "RECOVERY_UNSAFE_PATH")
+	if got, err := os.ReadFile(parent); err != nil || string(got) != "keep" {
+		t.Fatalf("parent file was modified: %q %v", got, err)
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		if err := os.Remove(parent); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(parent, 0000); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(parent, 0700)
+		recoveryError(t, c, "RECOVERY_UNSAFE_PATH")
+	}
+}
+
 func TestCLIContractRecoverRefusalsAndRetry(t *testing.T) {
 	url := syncTestBareRemote(t)
 	c := syncTestProject(t, url, "worklog/demo")
 	dest := missingRecoveryStore(t, c)
+	removeRecoveryParents(t, dest, 2)
 	before := doctorSnapshot(t, url)
 	recoveryError(t, c, "RECOVERY_REMOTE_MISSING")
+	if entries, err := os.ReadDir(filepath.Dir(dest)); err != nil || len(entries) != 0 {
+		t.Fatalf("failed recover did not leave an empty parent: %v %v", entries, err)
+	}
 	if !reflect.DeepEqual(before, doctorSnapshot(t, url)) {
 		t.Fatal("missing branch was published")
 	}
@@ -151,6 +226,17 @@ func TestCLIContractRecoverRefusalsAndRetry(t *testing.T) {
 		t.Fatalf("occupied path modified: %q %v", got, err)
 	}
 	if err := os.Remove(dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(filepath.Dir(dest), "unrelated"), dest); err == nil {
+		recoveryError(t, c, "RECOVERY_DESTINATION_EXISTS")
+		if _, err := os.Readlink(dest); err != nil {
+			t.Fatalf("destination symlink was replaced: %v", err)
+		}
+		if err := os.Remove(dest); err != nil {
+			t.Fatal(err)
+		}
+	} else if runtime.GOOS != "windows" {
 		t.Fatal(err)
 	}
 	other := syncTestProject(t, url, "worklog/demo")
@@ -231,22 +317,29 @@ func TestCLIContractRecoverConcurrentAttempts(t *testing.T) {
 }
 
 func TestRecoveryExclusivePublication(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("exclusive installation is unsupported")
+	}
 	parent := t.TempDir()
-	stage := filepath.Join(parent, "stage")
+	source := t.TempDir()
 	dest := filepath.Join(parent, "destination")
-	for _, path := range []string{stage, dest} {
-		if err := os.Mkdir(path, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(stage, "marker"), []byte("staged"), 0600); err != nil {
+	if err := os.Mkdir(dest, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishRecoveredStore(stage, dest); err == nil {
-		t.Fatal("exclusive publication replaced an existing empty directory")
-	}
-	if _, err := os.Stat(filepath.Join(stage, "marker")); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "marker"), []byte("staged"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	parent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := openRecoveryParent(parent, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pinned.close()
+	if err := pinned.install(source, filepath.Base(dest), func() error { return nil }); err == nil || coded(err).Code != "RECOVERY_DESTINATION_EXISTS" {
+		t.Fatalf("exclusive publication did not refuse an existing empty directory: %v", err)
 	}
 	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
 		t.Fatalf("existing directory changed: %v %v", entries, err)
@@ -304,7 +397,7 @@ func TestCLIContractRecoverInterruptedOrRacingPublication(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Git wrapper requires a POSIX shell and SIGKILL")
 	}
-	for _, mode := range []string{"kill-fetch", "kill-checkpoint", "move", "occupy"} {
+	for _, mode := range []string{"kill-fetch", "kill-checkpoint", "fail-fetch", "move", "occupy", "replace-parent", "redirect-parent"} {
 		t.Run(mode, func(t *testing.T) {
 			url := syncTestBareRemote(t)
 			c := syncTestProject(t, url, "worklog/demo")
@@ -312,6 +405,9 @@ func TestCLIContractRecoverInterruptedOrRacingPublication(t *testing.T) {
 			c.mustCall(t, []byte("# Second\n"), "create", "Notes/two.md", "--json")
 			tip := syncTestStatus(t, c, "published").Commit
 			dest := missingRecoveryStore(t, c)
+			if mode == "fail-fetch" {
+				removeRecoveryParents(t, dest, 2)
+			}
 			before := doctorSnapshot(t, url)
 			realGit, err := exec.LookPath("git")
 			if err != nil {
@@ -327,6 +423,22 @@ case "$AWL_TEST_MODE:$2:$3" in
     : > "$AWL_TEST_MARKER" || exit 81
     kill -KILL "$PPID" || exit 82
     exit 83
+    ;;
+  fail-fetch:fetch:*)
+    : > "$AWL_TEST_MARKER" || exit 81
+    exit 89
+    ;;
+  replace-parent:fetch:*|redirect-parent:fetch:*)
+    "$AWL_TEST_GIT" "$@" || exit $?
+    parent=$(dirname "$AWL_TEST_DEST")
+    mv "$parent" "$parent.saved" || exit 81
+    if [ "$AWL_TEST_MODE" = redirect-parent ]; then
+        mkdir "$parent.new" && ln -s "$parent.new" "$parent" || exit 82
+    else
+        mkdir "$parent" || exit 83
+    fi
+    : > "$AWL_TEST_MARKER" || exit 84
+    exit 0
     ;;
   move:fetch:*)
     "$AWL_TEST_GIT" "$@" || exit $?
@@ -360,14 +472,30 @@ exec "$AWL_TEST_GIT" "$@"
 				if exit == 0 || len(out) != 0 {
 					t.Fatalf("killed recovery acknowledged success: %d %q", exit, out)
 				}
-			case "move", "occupy":
+			default:
 				var got result
-				want := "SYNC_REMOTE_CHANGED"
-				if mode == "occupy" {
-					want = "RECOVERY_DESTINATION_EXISTS"
-				}
+				want := map[string]string{
+					"move": "SYNC_REMOTE_CHANGED", "occupy": "RECOVERY_DESTINATION_EXISTS",
+					"fail-fetch": "SYNC_FETCH_FAILED", "replace-parent": "RECOVERY_PATH_CHANGED",
+					"redirect-parent": "RECOVERY_PATH_CHANGED",
+				}[mode]
 				if exit != 2 || json.Unmarshal(out, &got) != nil || got.Error == nil || got.Error.Code != want {
 					t.Fatalf("expected %s: %d %q %q", want, exit, out, stderr)
+				}
+			}
+			if mode == "replace-parent" || mode == "redirect-parent" {
+				parent := filepath.Dir(dest)
+				if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+					t.Fatalf("recover wrote through replacement parent: %v %v", entries, err)
+				}
+				if _, err := os.Lstat(filepath.Join(parent+".saved", filepath.Base(dest))); !os.IsNotExist(err) {
+					t.Fatalf("recover installed into displaced parent: %v", err)
+				}
+				if err := os.Remove(parent); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(parent+".saved", parent); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if mode == "occupy" {

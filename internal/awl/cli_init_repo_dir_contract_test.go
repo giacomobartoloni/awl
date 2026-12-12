@@ -136,6 +136,11 @@ func TestCLIContractInitExplicitRepoDirRejectsExistingAndUnsafeTargets(t *testin
 			if _, err := os.Lstat(filepath.Join(c.Data, "awl", "repos")); !os.IsNotExist(err) {
 				t.Fatalf("rejected target should not create default store: %v", err)
 			}
+			if tc.name == "nonexistent parent" {
+				if _, err := os.Lstat(filepath.Dir(dest)); !os.IsNotExist(err) {
+					t.Fatalf("init created an explicit missing parent: %v", err)
+				}
+			}
 			if tc.name == "existing file" || tc.name == "existing directory" {
 				keep := dest
 				if tc.name == "existing directory" {

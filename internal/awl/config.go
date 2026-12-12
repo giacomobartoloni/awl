@@ -162,8 +162,7 @@ func validateOptionalLocalLinkWithIgnore(root, common string, allowUnignored boo
 // base directory. The parent must already exist, and symlinked parents are
 // rejected so initialization cannot silently redirect the chosen location.
 func validateRepoDir(path, root, common string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(path) != path ||
-		strings.ContainsAny(path, "\x00\r\n\t#\\\"'{}[]") {
+	if !cleanRepoPath(path) || strings.Contains(path, "\\") {
 		return fail("INVALID_REPO_DIR", "--repo-dir requires a clean absolute path compatible with the local binding")
 	}
 	parent := filepath.Dir(path)
@@ -179,6 +178,11 @@ func validateRepoDir(path, root, common string) error {
 		return fail("INVALID_REPO_DIR", "--repo-dir must be outside the source worktree and its Git directory")
 	}
 	return nil
+}
+
+func cleanRepoPath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path && strings.TrimSpace(path) == path &&
+		!strings.ContainsAny(filepath.ToSlash(path), "\x00\r\n\t#\\\"'{}[]")
 }
 
 func pathWithin(base, path string) bool {
