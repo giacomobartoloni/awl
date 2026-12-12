@@ -5,7 +5,7 @@ This reference describes the currently available `awl` commands. Check `awl --he
 ## Context and project setup
 
 - Run from an existing **source Git repository or linked worktree**; it supplies the project context. The Markdown documents live in a separate managed **bare Git repository**, not in the source Git working tree.
-- For an initialized project, inspect with `awl ls --json`. If initialization is missing, stop and request authorization; do not auto-initialize, repair or rebind it.
+- For an initialized project, inspect with `awl ls --json`. If initialization is missing, stop and request authorization; do not auto-initialize, repair or rebind it. Missing managed storage in an already initialized project is a different condition; see [Missing managed storage](#missing-managed-storage).
 - `awl init` is an **explicit bootstrap**, only when authorized. An omitted `--slug` infers a slug from the source repository identity. Optional `--repo-dir` selects an exact **new, absent absolute directory** for a local managed repository; its existing parent must be safe and must already exist. It must not point inside the source worktree or Git common dir.
 - The source project configuration uses `.awl/project.yaml`; a canonical local binding is maintained under the source repository's Git common dir. Do not edit either file by hand.
 - `init` ensures `.awl/local.yaml` is Git-ignored **by default**: it adds only that rule to the source root `.gitignore` when Git does not already exclude the path. Use `--no-update-gitignore` to disable this edit; an existing unignored personal symlink still fails validation. Initialization never ignores `.awl/project.yaml`, creates an optional symlink, stages or commits files, or rewrites existing ignore rules. Existing `.gitignore` contents and line endings are preserved; symlinks/nonregular `.gitignore` targets are refused. A previously tracked `.awl/local.yaml` must be untracked explicitly. This source-file edit is not transactional with project initialization.
@@ -157,7 +157,7 @@ awl sync --json
 
 See `awl help sync` for the current command syntax.
 
-See [metadata](metadata.md) for frontmatter operations. Only `awl sync` exchanges data with the authoritative remote; no operation writes Markdown into the source Git working tree.
+See [metadata](metadata.md) for frontmatter operations. `awl sync` may fetch and push to the configured remote; `awl recover` reads it without pushing. No operation writes managed Markdown into the source Git working tree.
 
 ## Local diagnostics
 
@@ -175,4 +175,20 @@ Exit 0 means no failed checks (warnings can still block a capability), 2 means a
 
 ## Missing managed storage
 
-Use `awl recover [--json]` only for an initialized, matching binding with genuinely absent storage and a configured existing remote branch. This is remote read-only; it never creates a bootstrap or replaces existing storage. Local-only history and the previous checkpoint cannot be recovered. A successful result reports `recovered` and `continuity: unproven`; subsequent `awl sync` uses the new verified checkpoint. See the repository README for prerequisites and errors.
+`awl recover [--json]` was introduced in v0.5.0. Use it only with explicit authorization to reconstruct an already initialized project's genuinely absent managed bare repository from its surviving configured remote branch. Check the installed command with `awl help recover`. Do not use `init`, `remote add`, `remote set-branch` or `sync` as a workaround for missing storage.
+
+1. Run `awl doctor` from the intended source worktree (a linked worktree is supported). Confirm `MANAGED_REPO_MISSING`, coherent project and canonical local bindings, and an independently verified intended remote URL and branch. Doctor is offline: its suggestion does not prove remote reachability or identity.
+2. Explain that commits available only in the lost store, or no longer reachable on the remote branch, cannot be recovered. The previous verified checkpoint was lost with the store. A compatible remote history does not prove continuity or project identity. Obtain authorization to restore that remote history.
+3. Run `awl recover --json`. The destination must be absent, its safe parent must already exist, and the filesystem must support exclusive directory rename. The command needs no Git author identity, fetches only the configured branch, validates its AWL history and Git objects, re-verifies the remote tip and installs the complete store without replacement. It never pushes, creates a bootstrap or request audit, or changes the binding.
+4. Check exit status and structured result. Success is `status: recovered`, with `commit`, `remote_commit`, `remote_branch`, `continuity: unproven` and `warning`; the local and remote commit should match. A new verified checkpoint becomes the baseline for subsequent sync, not proof of prior continuity.
+5. Run `awl doctor`, `awl ls --json`, and read relevant documents to verify the reconstructed state. Run ordinary `awl sync` only when separately intended/authorized: it can push and the remote can change after the recovery observation.
+
+Exit 0 means recovery installed; 2 means refusal/failure; 4 means JSON output encoding failed (inspect state before retrying). On failures, use the structured `error.code` to distinguish conditions:
+
+| Code | Handling |
+| --- | --- |
+| `RECOVERY_REMOTE_MISSING`, `SYNC_REMOTE_UNAVAILABLE`, `SYNC_REMOTE_CHANGED`, `SYNC_UNSUPPORTED_HISTORY` | Stop; investigate the configured branch, access, tip change or unsupported history. Retry only after resolving the cause and confirming the intended history. |
+| `MANAGED_REPO_EXISTS`, `MANAGED_REPO_CORRUPT`, `MANAGED_REPO_INACCESSIBLE`, `RECOVERY_DESTINATION_EXISTS` | Preserve existing contents; do not delete, overwrite or move them to force recovery. |
+| `PROJECT_CONFLICT`, `REMOTE_NOT_CONFIGURED` | Stop; investigate the bindings without silently changing them. |
+
+An interruption before installation can be retried if the destination remains absent. An unused private sibling `.awl-recover-*` directory may remain; do not delete it while recovery is running. If recovery already installed the store, a second invocation refuses existing storage; inspect with ordinary read commands. Recovery is not a power-loss durability guarantee. See the repository README for the full prerequisites and error contract.
