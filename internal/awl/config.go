@@ -186,7 +186,8 @@ func pathWithin(base, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func resolve(explicit string) (project, error) {
+// resolveBinding validates project identity independently of managed storage.
+func resolveBinding(explicit string) (project, error) {
 	root, common, e := source()
 	if e != nil {
 		return project{}, e
@@ -218,13 +219,28 @@ func resolve(explicit string) (project, error) {
 	if e = validateOptionalLocalLink(root, common); e != nil {
 		return project{}, e
 	}
-	st, e := os.Lstat(bind.LocalRepo)
-	if e != nil {
-		return project{}, fail("MANAGED_REPO_MISSING", "managed repository unavailable")
-	}
-	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
-		return project{}, fail("UNSAFE_PATH", "managed repository is not an ordinary directory")
-	}
 	// Identity is only required when committing a mutation, not when reading.
 	return project{Root: root, Common: common, Slug: slug, Remote: remote, RemoteBranch: branch, GitDir: bind.LocalRepo}, nil
+}
+
+func managedStorage(path string) error {
+	st, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return fail("MANAGED_REPO_MISSING", "configured managed repository is missing")
+	}
+	if err != nil {
+		return fail("MANAGED_REPO_INACCESSIBLE", "configured managed repository cannot be inspected")
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return fail("UNSAFE_PATH", "managed repository is not an ordinary directory")
+	}
+	return nil
+}
+
+func resolve(explicit string) (project, error) {
+	p, err := resolveBinding(explicit)
+	if err != nil {
+		return project{}, err
+	}
+	return p, managedStorage(p.GitDir)
 }

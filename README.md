@@ -102,6 +102,23 @@ awl doctor
 
 `doctor` performs read-only local diagnostics and works before project initialization. It does not repair configuration, certify storage integrity, or test remote connectivity. Inspect its individual checks and readiness, not only its exit code.
 
+## Recover missing managed storage
+
+If `awl doctor` reports `MANAGED_REPO_MISSING` for an already initialized project with a configured remote, run from a source worktree (including a linked worktree with its matching project configuration):
+
+```sh
+awl recover
+awl doctor
+awl ls
+awl sync
+```
+
+Recovery reads only the configured remote branch, validates its AWL history and Git objects, verifies the observed tip again, and installs the complete bare store at the existing canonical binding's path. The destination must be absent and its parent must exist without symlink redirects. The filesystem must support exclusive directory rename. No author identity, new bootstrap, push, binding change or new audit commit is needed. A second recovery refuses existing storage; use ordinary commands instead. An interrupted attempt before installation can be retried; a private sibling `.awl-recover-*` directory may remain after process termination and is not used by AWL. Do not remove any such directory while recovery is running.
+
+**Data loss and identity:** commits that existed only locally or no longer reachable on the remote branch cannot be restored by this command. The prior checkpoint (`refs/awl/verified`) was stored in the missing repository. A compatible history at the configured URL and branch does not prove it is the original history. Recovery creates a new verified checkpoint and reports continuity as unproven. Verify the intended remote independently before invoking recovery. The remote can change again after final observation; normal sync checks ancestry against the new checkpoint.
+
+Text output reports `status: recovered`, project, local and remote commit, remote branch, `continuity: unproven` and a warning. `awl recover --json` returns the same information as structured fields (`commit`, `remote_commit`, `remote_branch`, `continuity`, `warning`). Exit 0 means recovery installed; exit 2 means refusal/failure (structured `error.code` with JSON), exit 4 means JSON output failed. Errors include `RECOVERY_REMOTE_MISSING`, `SYNC_REMOTE_UNAVAILABLE`, `SYNC_REMOTE_CHANGED`, `SYNC_UNSUPPORTED_HISTORY`, `MANAGED_REPO_EXISTS`, `MANAGED_REPO_CORRUPT`, `MANAGED_REPO_INACCESSIBLE`, `RECOVERY_DESTINATION_EXISTS`, `PROJECT_CONFLICT`, and `REMOTE_NOT_CONFIGURED`. Do not use recovery to overwrite or repair an existing repository. This is a process-interruption safety boundary, not a power-loss durability guarantee.
+
 ## Quick start
 
 Run the following examples from an existing, disposable source Git repository with a configured Git author name and email. The examples use a POSIX-compatible shell; see the PowerShell alternative below for creating the document on Windows.

@@ -142,8 +142,8 @@ func initializeWithBranchAndIgnore(slug, remote, requestedBranch, repoDir, expli
 		if repoDir != "" && repoDir != bind.LocalRepo {
 			return project{}, fail("PROJECT_CONFLICT", "--repo-dir cannot relocate an initialized project")
 		}
-		if _, e = os.Stat(bind.LocalRepo); e != nil {
-			return project{}, fail("MANAGED_REPO_MISSING", "configured managed repository is missing")
+		if e = managedStorage(bind.LocalRepo); e != nil {
+			return project{}, e
 		}
 		p := project{Root: root, Common: common, Slug: slug, Remote: remote, RemoteBranch: remoteBranch, GitDir: bind.LocalRepo, UserName: user, UserEmail: email}
 		if _, e = headCommit(p); e != nil {
