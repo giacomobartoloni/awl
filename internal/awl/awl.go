@@ -31,6 +31,8 @@ type result struct {
 	Commit       string      `json:"commit,omitempty"`
 	RemoteCommit string      `json:"remote_commit,omitempty"`
 	RemoteBranch string      `json:"remote_branch,omitempty"`
+	Continuity   string      `json:"continuity,omitempty"`
+	Warning      string      `json:"warning,omitempty"`
 	Tree         string      `json:"document_tree,omitempty"`
 	Replayed     bool        `json:"replayed,omitempty"`
 	Members      []member    `json:"members,omitempty"`
@@ -108,7 +110,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return exit
 	}
 	if len(args) == 0 {
-		return c.emitError(fail("USAGE", "expected init, doctor, remote, sync, ls, read, create, edit, move, metadata, or apply"))
+		return c.emitError(fail("USAGE", "expected init, doctor, remote, sync, recover, ls, read, create, edit, move, metadata, or apply"))
 	}
 	name, args := args[0], args[1:]
 	c.errorJSONSeen, c.errorJSON = requestedJSONErrorMode(args, name != "doctor")
@@ -126,6 +128,8 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return c.commandRemote(fs, args)
 	case "sync":
 		return c.commandSync(fs, args)
+	case "recover":
+		return c.commandRecover(fs, args)
 	case "ls":
 		return c.commandList(fs, args)
 	case "read":
@@ -140,7 +144,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return c.commandApply(fs, args)
 
 	default:
-		return c.emitError(fail("USAGE", "unsupported command; experimental slice supports init, doctor, remote add, sync, ls, read, create, edit, move, metadata, apply"))
+		return c.emitError(fail("USAGE", "unsupported command; experimental slice supports init, doctor, remote add, sync, recover, ls, read, create, edit, move, metadata, apply"))
 	}
 }
 
