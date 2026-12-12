@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -130,7 +132,14 @@ func TestCLIContractRecoverRefusalsAndRetry(t *testing.T) {
 	if err := os.Mkdir(dest, 0700); err != nil {
 		t.Fatal(err)
 	}
+	recoveryError(t, c, "RECOVERY_DESTINATION_EXISTS")
+	if err := os.WriteFile(filepath.Join(dest, "HEAD"), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	recoveryError(t, c, "MANAGED_REPO_CORRUPT")
+	if err := os.Remove(filepath.Join(dest, "HEAD")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(dest); err != nil {
 		t.Fatal(err)
 	}
@@ -172,28 +181,52 @@ func TestCLIContractRecoverConcurrentAttempts(t *testing.T) {
 	c.mustCall(t, []byte("# One\n"), "create", "Notes/one.md", "--json")
 	tip := syncTestStatus(t, c, "published").Commit
 	missingRecoveryStore(t, c)
+	before := doctorSnapshot(t, url)
 	var wg sync.WaitGroup
-	exits := make(chan int, 2)
-	for i := 0; i < 2; i++ {
+	type outcome struct {
+		name string
+		exit int
+		out  []byte
+	}
+	exits := make(chan outcome, 4)
+	for _, name := range []string{"recover", "recover", "init", "sync"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			exit, _, _ := c.call(nil, "recover", "--json")
-			exits <- exit
+			exit, out, _ := c.call(nil, name, "--json")
+			exits <- outcome{name, exit, out}
 		}()
 	}
 	wg.Wait()
 	close(exits)
 	success := 0
-	for exit := range exits {
-		if exit == 0 {
-			success++
-		} else if exit != 2 {
-			t.Fatalf("unexpected exit: %d", exit)
+	for o := range exits {
+		var got result
+		if err := json.Unmarshal(o.out, &got); err != nil {
+			t.Fatalf("concurrent %s returned invalid output: %q", o.name, o.out)
+		}
+		if o.exit == 0 {
+			if o.name == "recover" {
+				success++
+			}
+			if o.name == "sync" && got.Status != "up_to_date" {
+				t.Fatalf("concurrent sync published or changed state: %+v", got)
+			}
+			continue
+		}
+		want := "MANAGED_REPO_MISSING"
+		if o.name == "recover" {
+			want = "MANAGED_REPO_EXISTS"
+		}
+		if o.exit != 2 || got.Error == nil || got.Error.Code != want {
+			t.Fatalf("unexpected %s refusal: %d %+v", o.name, o.exit, got)
 		}
 	}
 	if success != 1 || syncTestStatus(t, c, "up_to_date").Commit != tip {
 		t.Fatal("concurrent recovery did not install exactly one correct store")
+	}
+	if !reflect.DeepEqual(before, doctorSnapshot(t, url)) {
+		t.Fatal("concurrent operations modified the remote")
 	}
 }
 
@@ -217,5 +250,156 @@ func TestRecoveryExclusivePublication(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
 		t.Fatalf("existing directory changed: %v %v", entries, err)
+	}
+}
+
+func TestCLIContractRecoverUnavailableOrConflictingBinding(t *testing.T) {
+	url := syncTestBareRemote(t)
+	c := syncTestProject(t, url, "worklog/demo")
+	c.mustCall(t, []byte("# One\n"), "create", "Notes/one.md", "--json")
+	tip := syncTestStatus(t, c, "published").Commit
+	dest := missingRecoveryStore(t, c)
+	if err := os.Rename(url, url+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	before := doctorSnapshot(t, url+".offline")
+	recoveryError(t, c, "SYNC_REMOTE_UNAVAILABLE")
+	r := readDoctor(t, c, 2, "doctor", "--json")
+	requireDoctorCheck(t, r, "remote.connectivity", "skip", "NOT_REQUESTED")
+	if !reflect.DeepEqual(before, doctorSnapshot(t, url+".offline")) {
+		t.Fatal("unavailable remote changed")
+	}
+	if err := os.Rename(url+".offline", url); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(c.Source, ".awl", "project.yaml")
+	original, err := os.ReadFile(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shared, bytes.Replace(original, []byte("worklog/demo"), []byte("worklog/other"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recoveryError(t, c, "PROJECT_CONFLICT")
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatalf("failed recovery installed storage: %v", err)
+	}
+	if err := os.WriteFile(shared, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.mustCall(t, nil, "recover", "--json"); got.Commit != tip {
+		t.Fatalf("recovery retry failed: %+v", got)
+	}
+	if !reflect.DeepEqual(before, doctorSnapshot(t, url)) {
+		t.Fatal("recovery changed remote files")
+	}
+
+	local := fixture(t)
+	local.mustCall(t, nil, "init", "--json")
+	missingRecoveryStore(t, local)
+	recoveryError(t, local, "REMOTE_NOT_CONFIGURED")
+}
+
+func TestCLIContractRecoverInterruptedOrRacingPublication(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Git wrapper requires a POSIX shell and SIGKILL")
+	}
+	for _, mode := range []string{"kill-fetch", "kill-checkpoint", "move", "occupy"} {
+		t.Run(mode, func(t *testing.T) {
+			url := syncTestBareRemote(t)
+			c := syncTestProject(t, url, "worklog/demo")
+			first := c.mustCall(t, []byte("# First\n"), "create", "Notes/one.md", "--json")
+			c.mustCall(t, []byte("# Second\n"), "create", "Notes/two.md", "--json")
+			tip := syncTestStatus(t, c, "published").Commit
+			dest := missingRecoveryStore(t, c)
+			before := doctorSnapshot(t, url)
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapperDir := t.TempDir()
+			marker := filepath.Join(t.TempDir(), "injected")
+			wrapper := `#!/bin/sh
+if [ "$2" = push ]; then exit 90; fi
+case "$AWL_TEST_MODE:$2:$3" in
+  kill-fetch:fetch:*|kill-checkpoint:update-ref:refs/awl/verified)
+    "$AWL_TEST_GIT" "$@" || exit $?
+    : > "$AWL_TEST_MARKER" || exit 81
+    kill -KILL "$PPID" || exit 82
+    exit 83
+    ;;
+  move:fetch:*)
+    "$AWL_TEST_GIT" "$@" || exit $?
+    "$AWL_TEST_GIT" --git-dir="$AWL_TEST_REMOTE" update-ref refs/heads/worklog/demo "$AWL_TEST_OLD" || exit 84
+    : > "$AWL_TEST_MARKER" || exit 85
+    exit 0
+    ;;
+  occupy:fetch:*)
+    "$AWL_TEST_GIT" "$@" || exit $?
+    mkdir "$AWL_TEST_DEST" || exit 86
+    : > "$AWL_TEST_MARKER" || exit 87
+    exit 0
+    ;;
+esac
+exec "$AWL_TEST_GIT" "$@"
+`
+			if err := os.WriteFile(filepath.Join(wrapperDir, "git"), []byte(wrapper), 0700); err != nil {
+				t.Fatal(err)
+			}
+			exit, out, stderr := c.callWithEnv([]string{
+				"PATH=" + wrapperDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"AWL_TEST_MODE=" + mode, "AWL_TEST_GIT=" + realGit,
+				"AWL_TEST_MARKER=" + marker, "AWL_TEST_REMOTE=" + url,
+				"AWL_TEST_OLD=" + first.Commit, "AWL_TEST_DEST=" + dest,
+			}, nil, "recover", "--json")
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("injection did not execute: %d %q %q %v", exit, out, stderr, err)
+			}
+			switch mode {
+			case "kill-fetch", "kill-checkpoint":
+				if exit == 0 || len(out) != 0 {
+					t.Fatalf("killed recovery acknowledged success: %d %q", exit, out)
+				}
+			case "move", "occupy":
+				var got result
+				want := "SYNC_REMOTE_CHANGED"
+				if mode == "occupy" {
+					want = "RECOVERY_DESTINATION_EXISTS"
+				}
+				if exit != 2 || json.Unmarshal(out, &got) != nil || got.Error == nil || got.Error.Code != want {
+					t.Fatalf("expected %s: %d %q %q", want, exit, out, stderr)
+				}
+			}
+			if mode == "occupy" {
+				entries, err := os.ReadDir(dest)
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("occupied directory was replaced: %v %v", entries, err)
+				}
+				if err := os.Remove(dest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+				t.Fatalf("incomplete storage exposed: %v", err)
+			}
+			if mode == "move" {
+				if syncTestTip(t, url, "worklog/demo") != first.Commit {
+					t.Fatal("recovery modified the injected remote tip")
+				}
+				// Undo only the test's own remote change before retrying.
+				syncTestGit(t, "--git-dir="+url, "update-ref", "refs/heads/worklog/demo", tip)
+			}
+			if !reflect.DeepEqual(before, doctorSnapshot(t, url)) {
+				t.Fatal("failed recovery changed remote files")
+			}
+			syncTestRejected(t, c, "MANAGED_REPO_MISSING")
+			if got := c.mustCall(t, nil, "recover", "--json"); got.Commit != tip {
+				t.Fatalf("retry failed: %+v", got)
+			}
+			syncTestStatus(t, c, "up_to_date")
+			if !reflect.DeepEqual(before, doctorSnapshot(t, url)) {
+				t.Fatal("retry changed remote files")
+			}
+		})
 	}
 }

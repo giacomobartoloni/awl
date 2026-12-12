@@ -21,6 +21,7 @@ func TestCLIContractHelpAndVersionAreDiscoverableWithoutInit(t *testing.T) {
 		{[]string{"read", "--help"}, []string{"Usage: awl", "read DOCUMENT.md", "--json"}},
 		{[]string{"read", "Activities/example.md", "-h"}, []string{"read DOCUMENT.md"}},
 		{[]string{"init", "--help"}, []string{"--slug", "--repo-dir"}},
+		{[]string{"recover", "--help"}, []string{"recover [--json]", "Never push", "checkpoint"}},
 		{[]string{"remote", "add", "--help"}, []string{"remote add GIT_URL", "Does not fetch or push"}},
 		{[]string{"metadata", "set", "Activities/example.md", "--help"}, []string{"metadata get", "metadata set", "metadata insert", "metadata remove", "JSON Pointers"}},
 		{[]string{"apply", "--help"}, []string{"request_id", "exit code 3"}},

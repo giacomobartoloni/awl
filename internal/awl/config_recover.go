@@ -27,7 +27,7 @@ func (c *cli) commandRecover(fs *flag.FlagSet, args []string) int {
 // Recover is intentionally not init followed by sync: there must never be
 // a bootstrap or a push, and the bound path must remain absent until ready.
 func recoverManaged(explicit string) (project, string, error) {
-	_, common, err := source()
+	root, common, err := source()
 	if err != nil {
 		return project{}, "", err
 	}
@@ -54,16 +54,19 @@ func recoverManaged(explicit string) (project, string, error) {
 	}
 	defer unlockInit()
 
+	// Preflight before parsing: never read a FIFO or redirected config.
+	for _, path := range []string{filepath.Join(root, ".awl", "project.yaml"), filepath.Join(dir, "local.yaml")} {
+		ok, e := doctorConfigPresent(path)
+		if e != nil {
+			return project{}, "", fail("UNSAFE_PATH", "recovery requires ordinary accessible configuration files")
+		}
+		if !ok {
+			return project{}, "", fail("PROJECT_NOT_INITIALIZED", "recover requires existing project configuration and canonical binding")
+		}
+	}
 	p, err := resolveBinding(explicit)
 	if err != nil {
 		return project{}, "", err
-	}
-	// Use the diagnostic preflight to reject redirected/non-regular config.
-	for _, path := range []string{filepath.Join(p.Root, ".awl", "project.yaml"), filepath.Join(dir, "local.yaml")} {
-		ok, e := doctorConfigPresent(path)
-		if e != nil || !ok {
-			return project{}, "", fail("UNSAFE_PATH", "recovery requires ordinary configuration files")
-		}
 	}
 	if err := recoveryDestination(p); err != nil {
 		return project{}, "", err
@@ -97,7 +100,7 @@ func recoverManaged(explicit string) (project, string, error) {
 		// If the branch disappeared or moved before fetch, report that
 		// explicitly rather than treating it as first publication.
 		actual, readErr := remoteHead(staged)
-		if readErr == nil && actual != oid {
+		if coded(err).Code == "SYNC_REMOTE_CHANGED" || readErr == nil && actual != oid {
 			return project{}, "", fail("SYNC_REMOTE_CHANGED", "remote branch changed during recovery; retry recover")
 		}
 		return project{}, "", err
@@ -112,7 +115,14 @@ func recoverManaged(explicit string) (project, string, error) {
 		return project{}, "", err
 	}
 	if err := verifyRemote(staged, oid); err != nil {
-		return project{}, "", err
+		switch coded(err).Code {
+		case "SYNC_OUTCOME_UNKNOWN":
+			return project{}, "", fail("SYNC_OUTCOME_UNKNOWN", "remote confirmation unavailable; no storage installed; retry recover")
+		case "SYNC_REMOTE_CHANGED":
+			return project{}, "", fail("SYNC_REMOTE_CHANGED", "remote branch moved during recovery; retry recover")
+		default:
+			return project{}, "", err
+		}
 	}
 	// Recheck configuration in case it was edited outside the CLI.
 	current, err := resolveBinding(explicit)
@@ -147,6 +157,22 @@ func recoveryDestination(p project) error {
 		default:
 			return err
 		}
+	}
+	// An unrelated directory is an occupied path, not necessarily a corrupt
+	// Git repository. Recognize partial Git layout without trying to fix it.
+	entries, err := os.ReadDir(p.GitDir)
+	if err != nil {
+		return fail("MANAGED_REPO_INACCESSIBLE", "existing managed storage is unreadable")
+	}
+	gitLayout := false
+	for _, entry := range entries {
+		switch entry.Name() {
+		case "HEAD", "objects", "refs", "config", "packed-refs", "reftable":
+			gitLayout = true
+		}
+	}
+	if !gitLayout {
+		return fail("RECOVERY_DESTINATION_EXISTS", "configured path is occupied by a non-Git directory")
 	}
 	// Local diagnostic only: never fetch objects from an existing store.
 	var report doctorReport
