@@ -11,14 +11,15 @@ import (
 const maxRankedPerDocument = 3
 
 type searchSignals struct {
-	WholeTerms   int `json:"whole_terms"`
-	HeadingTerms int `json:"heading_terms"`
-	PathTerms    int `json:"path_terms"`
+	WholeTerms   int     `json:"whole_terms"`
+	HeadingTerms int     `json:"heading_terms"`
+	PathTerms    int     `json:"path_terms"`
+	CorpusScore  float64 `json:"corpus_score,omitempty"`
 }
 
 // ranked search uses the same source spans and literal eligibility as section
 // mode. Signals only reorder actual matching candidates.
-func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
+func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, fullText bool) (searchResponse, error) {
 	revision, err := headCommit(p)
 	if err != nil {
 		return searchResponse{}, err
@@ -31,7 +32,13 @@ func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int) (
 	}
 	r := newSearchRanking(len(terms), limit)
 	var candidates []searchMatch
+	corpus := newLiteralCorpus(len(terms))
 	err = scanSearchBlobs(ctx, p, blobs, func(path, body string) error {
+		if fullText {
+			if err := corpus.add(ctx, path, body, terms); err != nil {
+				return err
+			}
+		}
 		var best []searchMatch
 		r.acceptSection = func(hit searchMatch, anchor string) {
 			hit.Ranking = rankSignals(hit, anchor, terms)
@@ -51,10 +58,17 @@ func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int) (
 	if err != nil {
 		return searchResponse{}, err
 	}
+	mode := "multi-signal"
+	if fullText {
+		mode = "full-text"
+		for i := range candidates {
+			candidates[i].Ranking.CorpusScore = corpus.score(candidates[i].Path)
+		}
+	}
 	hits := diverseMatches(candidates, limit)
 	return searchResponse{
 		Status: "ok", Project: p.Slug, Revision: revision,
-		Unit: "section", RankingMode: "multi-signal",
+		Unit: "section", RankingMode: mode,
 		MatchingLines: r.sectionMatchingLines, MatchingSections: &r.count,
 		Truncated: r.count > len(hits), Matches: hits,
 	}, nil
@@ -101,6 +115,9 @@ func betterSearchMatch(a, b searchMatch) bool {
 	}
 	if a.Ranking.WholeTerms != b.Ranking.WholeTerms {
 		return a.Ranking.WholeTerms > b.Ranking.WholeTerms
+	}
+	if a.Ranking.CorpusScore != b.Ranking.CorpusScore {
+		return a.Ranking.CorpusScore > b.Ranking.CorpusScore
 	}
 	if a.Ranking.HeadingTerms != b.Ranking.HeadingTerms {
 		return a.Ranking.HeadingTerms > b.Ranking.HeadingTerms

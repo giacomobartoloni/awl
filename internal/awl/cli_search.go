@@ -19,8 +19,9 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	limit := fs.Int("limit", 20, "maximum returned matches")
 	sections := fs.Bool("sections", false, "return heading-aware source passages")
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
+	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked and --json"))
+		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -35,8 +36,8 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		return c.emitError(err)
 	}
 	var response searchResponse
-	if *ranked {
-		response, err = rankedSearch(p, prefix, terms, *limit)
+	if *ranked || *fullText {
+		response, err = rankedSearch(p, prefix, terms, *limit, *fullText)
 	} else {
 		response, err = searchDocuments(p, prefix, terms, *limit, *sections)
 	}
@@ -61,7 +62,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	}
 	for _, hit := range response.Matches {
 		if hit.Ranking != nil {
-			if _, err := fmt.Fprintf(c.stdout, "signals: whole=%d heading=%d path=%d\n", hit.Ranking.WholeTerms, hit.Ranking.HeadingTerms, hit.Ranking.PathTerms); err != nil {
+			if _, err := fmt.Fprintf(c.stdout, "signals: whole=%d heading=%d path=%d corpus=%.6f\n", hit.Ranking.WholeTerms, hit.Ranking.HeadingTerms, hit.Ranking.PathTerms, hit.Ranking.CorpusScore); err != nil {
 				return 4
 			}
 		}
