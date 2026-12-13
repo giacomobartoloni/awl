@@ -24,6 +24,7 @@ type searchMatch struct {
 	ExcerptStartByte int            `json:"excerpt_start_byte"`
 	ExcerptTruncated bool           `json:"excerpt_truncated"`
 	Section          *searchSection `json:"section,omitempty"`
+	Ranking          *searchSignals `json:"ranking,omitempty"`
 }
 
 type searchResponse struct {
@@ -35,6 +36,7 @@ type searchResponse struct {
 	Matches          []searchMatch `json:"matches"`
 	Unit             string        `json:"unit,omitempty"`
 	MatchingSections *int          `json:"matching_sections,omitempty"`
+	RankingMode      string        `json:"ranking_mode,omitempty"`
 }
 
 // compileSearchTerms uses Unicode simple case folding, not a user-supplied
@@ -82,35 +84,15 @@ func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int
 	if err != nil {
 		return searchResponse{}, searchScanError(ctx, err)
 	}
-	if len(blobs) > maxSearchDocuments {
-		return searchResponse{}, fail("SEARCH_LIMIT", "too many documents; narrow --directory")
-	}
 	ranked := newSearchRanking(len(terms), limit)
-	totalBytes := 0
-	for _, blob := range blobs {
-		if !utf8.ValidString(blob.path) {
-			return searchResponse{}, fail("INVALID_CONTENT", "document path is not valid UTF-8")
-		}
-		raw, err := gitContext(ctx, p.GitDir, localInspectionEnv(), nil, "cat-file", "blob", blob.oid)
-		if err != nil {
-			return searchResponse{}, searchScanError(ctx, err)
-		}
-		totalBytes += len(raw)
-		if totalBytes > maxSearchBytes {
-			return searchResponse{}, fail("SEARCH_LIMIT", "search byte budget exceeded; narrow --directory")
-		}
-		if !utf8.Valid(raw) {
-			return searchResponse{}, fail("INVALID_CONTENT", "document is not valid UTF-8")
-		}
-		var scanErr error
+	err = scanSearchBlobs(ctx, p, blobs, func(path, body string) error {
 		if sections {
-			scanErr = ranked.addSections(ctx, blob.path, string(raw), terms)
-		} else {
-			scanErr = ranked.addDocument(ctx, blob.path, string(raw), terms)
+			return ranked.addSections(ctx, path, body, terms)
 		}
-		if scanErr != nil {
-			return searchResponse{}, scanErr
-		}
+		return ranked.addDocument(ctx, path, body, terms)
+	})
+	if err != nil {
+		return searchResponse{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return searchResponse{}, fail("SEARCH_LIMIT", "search deadline exceeded; narrow --directory")
@@ -132,6 +114,34 @@ func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int
 	return response, nil
 }
 
+// scanSearchBlobs is the common bounded, read-only snapshot scan.
+func scanSearchBlobs(ctx context.Context, p project, blobs []documentBlob, visit func(path, body string) error) error {
+	if len(blobs) > maxSearchDocuments {
+		return fail("SEARCH_LIMIT", "too many documents; narrow --directory")
+	}
+	totalBytes := 0
+	for _, blob := range blobs {
+		if !utf8.ValidString(blob.path) {
+			return fail("INVALID_CONTENT", "document path is not valid UTF-8")
+		}
+		raw, err := gitContext(ctx, p.GitDir, localInspectionEnv(), nil, "cat-file", "blob", blob.oid)
+		if err != nil {
+			return searchScanError(ctx, err)
+		}
+		totalBytes += len(raw)
+		if totalBytes > maxSearchBytes {
+			return fail("SEARCH_LIMIT", "search byte budget exceeded; narrow --directory")
+		}
+		if !utf8.Valid(raw) {
+			return fail("INVALID_CONTENT", "document is not valid UTF-8")
+		}
+		if err := visit(blob.path, string(raw)); err != nil {
+			return err
+		}
+	}
+	return searchScanError(ctx, ctx.Err())
+}
+
 // A deadline is a search budget failure even when Git was the operation
 // interrupted. Preserve non-deadline diagnostics from the existing Git runner.
 func searchScanError(ctx context.Context, err error) error {
@@ -149,6 +159,7 @@ type searchRanking struct {
 	limit                int
 	count                int
 	sectionMatchingLines int
+	acceptSection        func(searchMatch, string)
 }
 
 func newSearchRanking(termCount, limit int) *searchRanking {

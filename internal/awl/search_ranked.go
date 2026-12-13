@@ -1,0 +1,148 @@
+package awl
+
+import (
+	"context"
+	"regexp"
+	"sort"
+	"unicode"
+	"unicode/utf8"
+)
+
+const maxRankedPerDocument = 3
+
+type searchSignals struct {
+	WholeTerms   int `json:"whole_terms"`
+	HeadingTerms int `json:"heading_terms"`
+	PathTerms    int `json:"path_terms"`
+}
+
+// ranked search uses the same source spans and literal eligibility as section
+// mode. Signals only reorder actual matching candidates.
+func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
+	revision, err := headCommit(p)
+	if err != nil {
+		return searchResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
+	defer cancel()
+	blobs, err := listDocumentBlobs(ctx, p, revision, prefix)
+	if err != nil {
+		return searchResponse{}, searchScanError(ctx, err)
+	}
+	r := newSearchRanking(len(terms), limit)
+	var candidates []searchMatch
+	err = scanSearchBlobs(ctx, p, blobs, func(path, body string) error {
+		var best []searchMatch
+		r.acceptSection = func(hit searchMatch, anchor string) {
+			hit.Ranking = rankSignals(hit, anchor, terms)
+			best = append(best, hit)
+			sort.Slice(best, func(i, j int) bool { return betterSearchMatch(best[i], best[j]) })
+			if len(best) > maxRankedPerDocument {
+				best[len(best)-1] = searchMatch{}
+				best = best[:maxRankedPerDocument]
+			}
+		}
+		if err := r.addSections(ctx, path, body, terms); err != nil {
+			return err
+		}
+		candidates = append(candidates, best...)
+		return nil
+	})
+	if err != nil {
+		return searchResponse{}, err
+	}
+	hits := diverseMatches(candidates, limit)
+	return searchResponse{
+		Status: "ok", Project: p.Slug, Revision: revision,
+		Unit: "section", RankingMode: "multi-signal",
+		MatchingLines: r.sectionMatchingLines, MatchingSections: &r.count,
+		Truncated: r.count > len(hits), Matches: hits,
+	}, nil
+}
+
+func rankSignals(hit searchMatch, anchor string, terms []*regexp.Regexp) *searchSignals {
+	s := &searchSignals{}
+	for _, term := range terms {
+		if wholeLiteral(anchor, term) {
+			s.WholeTerms++
+		}
+		if term.MatchString(hit.Path) {
+			s.PathTerms++
+		}
+		for _, heading := range hit.Section.Headings {
+			if term.MatchString(heading.Title) {
+				s.HeadingTerms++
+				break
+			}
+		}
+	}
+	return s
+}
+
+// A whole literal has no adjacent Unicode letter, digit or underscore.
+// Check the first occurrence, deliberately avoiding a new query grammar.
+func wholeLiteral(text string, term *regexp.Regexp) bool {
+	loc := term.FindStringIndex(text)
+	if loc == nil {
+		return false
+	}
+	left, _ := utf8.DecodeLastRuneInString(text[:loc[0]])
+	right, _ := utf8.DecodeRuneInString(text[loc[1]:])
+	return !identifierRune(left) && !identifierRune(right)
+}
+
+func identifierRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_'
+}
+
+func betterSearchMatch(a, b searchMatch) bool {
+	if a.MatchedTerms != b.MatchedTerms {
+		return a.MatchedTerms > b.MatchedTerms
+	}
+	if a.Ranking.WholeTerms != b.Ranking.WholeTerms {
+		return a.Ranking.WholeTerms > b.Ranking.WholeTerms
+	}
+	if a.Ranking.HeadingTerms != b.Ranking.HeadingTerms {
+		return a.Ranking.HeadingTerms > b.Ranking.HeadingTerms
+	}
+	if a.Ranking.PathTerms != b.Ranking.PathTerms {
+		return a.Ranking.PathTerms > b.Ranking.PathTerms
+	}
+	if a.Path != b.Path {
+		return a.Path < b.Path
+	}
+	return a.Line < b.Line
+}
+
+// Round-robin by document within each distinct-term coverage tier. A weaker
+// tier never displaces a stronger one merely to increase document diversity.
+func diverseMatches(candidates []searchMatch, limit int) []searchMatch {
+	sort.Slice(candidates, func(i, j int) bool { return betterSearchMatch(candidates[i], candidates[j]) })
+	hits := make([]searchMatch, 0, min(limit, len(candidates)))
+	for len(candidates) > 0 && len(hits) < limit {
+		tier := candidates[0].MatchedTerms
+		end := 0
+		for end < len(candidates) && candidates[end].MatchedTerms == tier {
+			end++
+		}
+		pending := candidates[:end]
+		for len(pending) > 0 && len(hits) < limit {
+			seen := map[string]bool{}
+			remaining := pending[:0]
+			for _, hit := range pending {
+				if seen[hit.Path] {
+					remaining = append(remaining, hit)
+					continue
+				}
+				seen[hit.Path] = true
+				hits = append(hits, hit)
+				if len(hits) == limit {
+					return hits
+				}
+			}
+			pending = remaining
+		}
+		candidates = candidates[end:]
+	}
+	return hits
+}
