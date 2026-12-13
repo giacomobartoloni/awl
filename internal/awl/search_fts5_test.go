@@ -46,6 +46,7 @@ func TestCLIContractFTS5Evidence(t *testing.T) {
 	c.mustCall(t, []byte(body), "create", "Notes/a.md", "--json")
 	c.mustCall(t, []byte("Unrelated body"), "create", "Other/FR-04.md", "--json")
 	before := mustListCLI(t, c, "ls", "--json")
+	mustIndexCLI(t, c, "--refresh")
 	got := mustSearchCLI(t, c, "--query", "FR-04", "--fts5", "--directory", "Notes")
 	if got.Revision != before.Revision || got.RankingMode != "sqlite-fts5" || len(got.Matches) != 1 || got.Matches[0].Excerpt != body || got.Matches[0].FTSAnchor != "literal-anchor" || got.Matches[0].BM25 == nil {
 		t.Fatalf("unexpected FTS evidence: %+v", got)

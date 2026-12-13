@@ -3,6 +3,7 @@ package awl
 import (
 	"context"
 	"database/sql"
+	"os"
 	"regexp"
 	"strings"
 
@@ -180,18 +181,17 @@ func ftsPassage(path, body string, first, last int, headings []searchHeading, te
 	}
 }
 
-func ephemeralFTSSearch(p project, prefix string, queries []string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
-	revision, err := headCommit(p)
-	if err != nil {
-		return searchResponse{}, err
-	}
+func persistentFTSSearch(p project, prefix string, queries []string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
 	defer cancel()
-	blobs, err := listDocumentBlobs(ctx, p, revision, "")
+	status, blobs, err := captureIndexSnapshot(ctx, p)
 	if err != nil {
 		return searchResponse{}, err
 	}
-	db, err := openSearchDatabase(":memory:")
+	db, err := openSearchIndex(p, false)
+	if os.IsNotExist(err) {
+		return searchResponse{}, fail("INDEX_MISSING", "run awl index --refresh before FTS5 search")
+	}
 	if err != nil {
 		return searchResponse{}, err
 	}
@@ -201,13 +201,16 @@ func ephemeralFTSSearch(p project, prefix string, queries []string, terms []*reg
 		return searchResponse{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, ftsSchema); err != nil {
+	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
 		return searchResponse{}, err
 	}
-	if _, err := populateFTS(ctx, tx, p, blobs); err != nil {
-		return searchResponse{}, err
+	switch status.Status {
+	case "missing":
+		return searchResponse{}, fail("INDEX_MISSING", "run awl index --refresh before FTS5 search")
+	case "stale":
+		return searchResponse{}, fail("INDEX_STALE", "run awl index --refresh before FTS5 search")
 	}
-	return ftsResponse(ctx, tx, p, revision, prefix, blobs, queries, terms, limit)
+	return ftsResponse(ctx, tx, p, status.Revision, prefix, blobs, queries, terms, limit)
 }
 
 func ftsResponse(ctx context.Context, tx *sql.Tx, p project, revision, prefix string, blobs []documentBlob, queries []string, terms []*regexp.Regexp, limit int) (searchResponse, error) {

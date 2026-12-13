@@ -40,7 +40,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	}
 	var response searchResponse
 	if *fts {
-		response, err = ephemeralFTSSearch(p, prefix, queries, terms, *limit)
+		response, err = persistentFTSSearch(p, prefix, queries, terms, *limit)
 	} else if *ranked || *fullText || *related || *contextBytes > 0 {
 		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
 	} else {
