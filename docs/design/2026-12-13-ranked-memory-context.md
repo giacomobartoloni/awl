@@ -8,7 +8,7 @@ The owner authorized incremental work through context assembly. Preserve the exi
 
 ## Increment 1 — multi-signal ranking
 
-Keep lexical eligibility and section anchors. Rank by distinct anchor-term coverage, first-occurrence whole-literal match, ancestor heading term coverage, path term coverage, then path and line. No heuristic authority weighting by worklog type, status or recency. A document contributes at most three candidates; round-robin within coverage tiers provides diversity. All matching line/section counts remain observable and candidate omissions are explicit. Concrete Go functions reuse existing section scanning; no generic backend interface or new dependencies. Bounded retention is proportional to document count (maximum 4096 × 3 candidates), not section count.
+Keep lexical eligibility and section anchors. Rank by distinct anchor-term coverage, whole-literal match (up to 256 non-overlapping occurrences), ancestor heading term coverage, path term coverage, then path and line. No heuristic authority weighting by worklog type, status or recency. A document contributes at most three candidates; round-robin within coverage tiers provides diversity. All matching line/section counts remain observable and candidate omissions are explicit. Concrete Go functions reuse existing section scanning; no generic backend interface or new dependencies. Bounded retention is proportional to document count (maximum 4096 × 3 candidates), not section count.
 
 ## Increment 2 — corpus-aware full-text ranking
 
@@ -20,7 +20,7 @@ Build bounded query-time edges from conservative explicit relative Markdown link
 
 ## Increment 4 — context assembly
 
-Compose direct ranked passages first, then optional related previews. Deduplicate identical source spans, preserve non-overlapping section boundaries, do not merge fabricated gaps or rewrite evidence. Every block includes provenance header, excerpt and separators; headings/link provenance included as appropriate. Budget decoded UTF-8 bytes, not tokens or total wire size. Skip whole blocks that do not fit rather than clipping away their evidence; count omitted/duplicate/included blocks and preserve search and graph truncation. No second copy of excerpts in context-mode JSON. This deliberately does not implement a general context orchestration engine or summary generation.
+Compose direct ranked passages first, then optional related previews. Deduplicate identical source spans, preserve non-overlapping section boundaries, do not merge fabricated gaps or rewrite evidence. Every block includes provenance header, excerpt and separators; headings/link provenance included as appropriate. Budget decoded UTF-8 bytes, not tokens or total wire size. Skip whole blocks that do not fit rather than clipping away their evidence. Related blocks require an included direct seed section (outgoing) or target document (backlink); count unanchored omissions separately. Count omitted/duplicate/included blocks and preserve search and graph truncation. No second copy of excerpts in context-mode JSON. This deliberately does not implement a general context orchestration engine or summary generation.
 
 ## Verification and evaluation gates
 

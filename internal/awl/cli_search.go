@@ -51,7 +51,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		if c.jsonOut {
 			return c.encode(assembled)
 		}
-		if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nranking: %s\ncontext_bytes: %d/%d included=%d omitted=%d duplicates=%d search_truncated=%t related_truncated=%t unresolved=%d\n%s", assembled.Project, assembled.Revision, assembled.RankingMode, assembled.ContextBytes, assembled.ContextBudget, assembled.Included, assembled.Omitted, assembled.Duplicates, assembled.SearchTruncated, assembled.RelatedTruncated, assembled.UnresolvedLinks, assembled.Context); err != nil {
+		if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nranking: %s\ncontext_bytes: %d/%d included=%d omitted=%d unanchored=%d duplicates=%d search_truncated=%t related_truncated=%t unresolved=%d\n%s", assembled.Project, assembled.Revision, assembled.RankingMode, assembled.ContextBytes, assembled.ContextBudget, assembled.Included, assembled.Omitted, assembled.Unanchored, assembled.Duplicates, assembled.SearchTruncated, assembled.RelatedTruncated, assembled.UnresolvedLinks, assembled.Context); err != nil {
 			return 4
 		}
 		return 0

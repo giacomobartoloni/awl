@@ -44,7 +44,7 @@ func TestLiteralCorpusFrequencyBound(t *testing.T) {
 func TestCLIContractFullTextRanking(t *testing.T) {
 	c := fixture(t)
 	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
-	c.mustCall(t, []byte("needle " + strings.Repeat("padding ", 100)), "create", "Notes/a.md", "--json")
+	c.mustCall(t, []byte("needle "+strings.Repeat("padding ", 100)), "create", "Notes/a.md", "--json")
 	c.mustCall(t, []byte("needle"), "create", "Notes/z.md", "--json")
 	ranked := mustSearchCLI(t, c, "--query", "needle", "--ranked", "--limit", "1")
 	full := mustSearchCLI(t, c, "--query", "needle", "--full-text", "--limit", "1")

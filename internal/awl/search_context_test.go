@@ -7,7 +7,7 @@ import (
 )
 
 func TestAssembleSearchContextBudgetAndProvenance(t *testing.T) {
-	hit := searchMatch{Path: "Notes/a.md", Line: 2, Excerpt: "needle café\n", ExcerptStartByte: 1, Section: &searchSection{ExcerptStartLine: 2, ExcerptEndLine: 2}}
+	hit := searchMatch{Path: "Notes/a.md", Line: 2, Excerpt: "needle café\n", ExcerptStartByte: 1, Section: &searchSection{StartLine: 2, EndLine: 3, ExcerptStartLine: 2, ExcerptEndLine: 2}}
 	big := searchMatch{Path: "Notes/b.md", Line: 1, Excerpt: strings.Repeat("x", 1024), ExcerptStartByte: 1}
 	related := relatedEvidence{Path: "Notes/c.md", Direction: "outgoing", LinkSource: hit.Path, LinkLine: 3, LinkStartByte: 1, LinkTarget: "Notes/c.md", StartLine: 1, EndLine: 1, ExcerptStartByte: 1, Excerpt: "original constraint"}
 	response := searchResponse{Status: "ok", Project: "demo", Revision: "abc", RankingMode: "multi-signal", Matches: []searchMatch{hit, hit, big}, Related: &searchRelated{Items: []relatedEvidence{related}}}
@@ -41,5 +41,15 @@ func TestCLIContractContextAssembly(t *testing.T) {
 	}
 	if after := mustListCLI(t, c, "ls", "--json"); after.Revision != before.Revision {
 		t.Fatal("context assembly changed managed state")
+	}
+}
+
+func TestContextOmitsRelatedWithoutIncludedSeed(t *testing.T) {
+	large := searchMatch{Path: "a.md", Line: 1, Excerpt: strings.Repeat("x", 1024), ExcerptStartByte: 1}
+	small := searchMatch{Path: "b.md", Line: 1, Excerpt: "needle", ExcerptStartByte: 1}
+	related := relatedEvidence{Path: "c.md", Direction: "outgoing", LinkSource: "a.md", LinkLine: 1, LinkTarget: "c.md", Excerpt: "unanchored"}
+	got := assembleSearchContext(searchResponse{Matches: []searchMatch{large, small}, Related: &searchRelated{Items: []relatedEvidence{related}}}, 500)
+	if got.Included != 1 || got.Omitted != 2 || got.Unanchored != 1 || strings.Contains(got.Context, "unanchored") {
+		t.Fatalf("orphaned graph hint entered context: %+v", got)
 	}
 }

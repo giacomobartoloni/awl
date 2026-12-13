@@ -110,15 +110,25 @@ func rankSignals(hit searchMatch, anchor string, terms []*regexp.Regexp) *search
 }
 
 // A whole literal has no adjacent Unicode letter, digit or underscore.
-// Check the first occurrence, deliberately avoiding a new query grammar.
+// Inspect bounded non-overlapping occurrences to avoid penalizing a line
+// that contains both an identifier substring and a later whole literal.
 func wholeLiteral(text string, term *regexp.Regexp) bool {
-	loc := term.FindStringIndex(text)
-	if loc == nil {
-		return false
+	const maxChecks = 256
+	offset := 0
+	for checks := 0; checks < maxChecks; checks++ {
+		loc := term.FindStringIndex(text[offset:])
+		if loc == nil {
+			return false
+		}
+		start, end := offset+loc[0], offset+loc[1]
+		left, _ := utf8.DecodeLastRuneInString(text[:start])
+		right, _ := utf8.DecodeRuneInString(text[end:])
+		if !identifierRune(left) && !identifierRune(right) {
+			return true
+		}
+		offset = end
 	}
-	left, _ := utf8.DecodeLastRuneInString(text[:loc[0]])
-	right, _ := utf8.DecodeRuneInString(text[loc[1]:])
-	return !identifierRune(left) && !identifierRune(right)
+	return false
 }
 
 func identifierRune(r rune) bool {

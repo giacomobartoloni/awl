@@ -36,3 +36,13 @@ func TestCLIContractRankedSearchOptIn(t *testing.T) {
 		t.Fatalf("ranking or baseline changed: plain=%+v ranked=%+v", plain, got)
 	}
 }
+
+func TestWholeLiteralChecksLaterOccurrences(t *testing.T) {
+	terms, err := compileSearchTerms([]string{"sync"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wholeLiteral("async syncer sync_worker", terms[0]) || !wholeLiteral("async then sync", terms[0]) {
+		t.Fatal("whole literal boundary detection lost a later exact match")
+	}
+}
