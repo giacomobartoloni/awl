@@ -51,3 +51,15 @@ func TestSearchRankingBoundsRetainedHits(t *testing.T) {
 		t.Fatal("cancelled scan succeeded")
 	}
 }
+
+func TestSearchScanErrorPreservesGitDiagnostics(t *testing.T) {
+	original := fail("GIT_OUTPUT_LIMIT", "bounded capture exceeded")
+	if got := coded(searchScanError(context.Background(), original)); got.Code != "GIT_OUTPUT_LIMIT" {
+		t.Fatalf("original diagnostic lost: %+v", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := coded(searchScanError(ctx, original)); got.Code != "SEARCH_LIMIT" {
+		t.Fatalf("deadline diagnostic lost: %+v", got)
+	}
+}

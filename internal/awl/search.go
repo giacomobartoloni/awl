@@ -77,7 +77,7 @@ func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int
 	defer cancel()
 	blobs, err := listDocumentBlobs(ctx, p, revision, prefix)
 	if err != nil {
-		return searchResponse{}, err
+		return searchResponse{}, searchScanError(ctx, err)
 	}
 	if len(blobs) > maxSearchDocuments {
 		return searchResponse{}, fail("SEARCH_LIMIT", "too many documents; narrow --directory")
@@ -90,7 +90,7 @@ func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int
 		}
 		raw, err := gitContext(ctx, p.GitDir, localInspectionEnv(), nil, "cat-file", "blob", blob.oid)
 		if err != nil {
-			return searchResponse{}, err
+			return searchResponse{}, searchScanError(ctx, err)
 		}
 		totalBytes += len(raw)
 		if totalBytes > maxSearchBytes {
@@ -115,6 +115,15 @@ func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int
 		Truncated:     ranked.count > len(matches),
 		Matches:       matches,
 	}, nil
+}
+
+// A deadline is a search budget failure even when Git was the operation
+// interrupted. Preserve non-deadline diagnostics from the existing Git runner.
+func searchScanError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fail("SEARCH_LIMIT", "search deadline exceeded; narrow --directory")
+	}
+	return err
 }
 
 // Each score is an integer in [1, number of terms]. Retain at most limit
@@ -180,7 +189,7 @@ func (r *searchRanking) matches() []searchMatch {
 // The byte coordinate is relative to the original physical line.
 func searchExcerpt(text string, first int) (string, int) {
 	if len(text) <= maxExcerptBytes {
-		return text, 0
+		return strings.Clone(text), 0
 	}
 	start := max(0, first-128)
 	for !utf8.RuneStart(text[start]) {

@@ -89,3 +89,27 @@ func TestCLIContractSearchValidationAndHelp(t *testing.T) {
 		t.Fatalf("search created managed storage: %v", err)
 	}
 }
+
+func TestCLIContractSearchLiteralPathsMovesAndFlagValues(t *testing.T) {
+	c := fixture(t)
+	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	c.mustCall(t, []byte("# --help\nUse --json\n"), "create", "Notes/[entry].md", "--json")
+	first := mustSearchCLI(t, c, "--query", "--help")
+	if first.MatchingLines != 1 || first.Matches[0].Path != "Notes/[entry].md" || first.Matches[0].Excerpt != "# --help" {
+		t.Fatalf("literal path or flag-like query was lost: %+v", first)
+	}
+	code, out, stderr := c.call(nil, "search", "--query", "--json")
+	if code != 0 || stderr != "" || !strings.Contains(string(out), `"Notes/[entry].md":2`) || !strings.Contains(string(out), `"Use --json"`) {
+		t.Fatalf("text search: exit=%d output=%q stderr=%q", code, out, stderr)
+	}
+	c.mustCall(t, []byte("# Move evidence\n"), "create", "Notes/move.md", "--json")
+	c.mustCall(t, nil, "move", "Notes/move.md", "Other/moved.md", "--json")
+	moved := mustSearchCLI(t, c, "--query", "Move evidence")
+	if moved.MatchingLines != 1 || moved.Matches[0].Path != "Other/moved.md" {
+		t.Fatalf("search returned stale path: %+v", moved)
+	}
+	code, out, stderr = c.call(nil, "search", "--query", "--json", "--invalid")
+	if code != 2 || len(out) != 0 || !strings.Contains(stderr, "USAGE") {
+		t.Fatalf("flag-like literal changed error mode: exit=%d output=%q stderr=%q", code, out, stderr)
+	}
+}
