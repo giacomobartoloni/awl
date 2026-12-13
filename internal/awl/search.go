@@ -17,21 +17,24 @@ const (
 )
 
 type searchMatch struct {
-	Path             string `json:"path"`
-	Line             int    `json:"line"`
-	MatchedTerms     int    `json:"matched_terms"`
-	Excerpt          string `json:"excerpt"`
-	ExcerptStartByte int    `json:"excerpt_start_byte"`
-	ExcerptTruncated bool   `json:"excerpt_truncated"`
+	Path             string         `json:"path"`
+	Line             int            `json:"line"`
+	MatchedTerms     int            `json:"matched_terms"`
+	Excerpt          string         `json:"excerpt"`
+	ExcerptStartByte int            `json:"excerpt_start_byte"`
+	ExcerptTruncated bool           `json:"excerpt_truncated"`
+	Section          *searchSection `json:"section,omitempty"`
 }
 
 type searchResponse struct {
-	Status        string        `json:"status"`
-	Project       string        `json:"project"`
-	Revision      string        `json:"revision"`
-	MatchingLines int           `json:"matching_lines"`
-	Truncated     bool          `json:"truncated"`
-	Matches       []searchMatch `json:"matches"`
+	Status           string        `json:"status"`
+	Project          string        `json:"project"`
+	Revision         string        `json:"revision"`
+	MatchingLines    int           `json:"matching_lines"`
+	Truncated        bool          `json:"truncated"`
+	Matches          []searchMatch `json:"matches"`
+	Unit             string        `json:"unit,omitempty"`
+	MatchingSections *int          `json:"matching_sections,omitempty"`
 }
 
 // compileSearchTerms uses Unicode simple case folding, not a user-supplied
@@ -68,7 +71,7 @@ func compileSearchTerms(queries []string) ([]*regexp.Regexp, error) {
 
 // searchDocuments deliberately scans the pinned Git snapshot rather than
 // maintaining a second data store. No source worktree or remote is searched.
-func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
+func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int, sections bool) (searchResponse, error) {
 	revision, err := headCommit(p)
 	if err != nil {
 		return searchResponse{}, err
@@ -99,22 +102,34 @@ func searchDocuments(p project, prefix string, terms []*regexp.Regexp, limit int
 		if !utf8.Valid(raw) {
 			return searchResponse{}, fail("INVALID_CONTENT", "document is not valid UTF-8")
 		}
-		if err := ranked.addDocument(ctx, blob.path, string(raw), terms); err != nil {
-			return searchResponse{}, err
+		var scanErr error
+		if sections {
+			scanErr = ranked.addSections(ctx, blob.path, string(raw), terms)
+		} else {
+			scanErr = ranked.addDocument(ctx, blob.path, string(raw), terms)
+		}
+		if scanErr != nil {
+			return searchResponse{}, scanErr
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return searchResponse{}, fail("SEARCH_LIMIT", "search deadline exceeded; narrow --directory")
 	}
 	matches := ranked.matches()
-	return searchResponse{
+	response := searchResponse{
 		Status:        "ok",
 		Project:       p.Slug,
 		Revision:      revision,
 		MatchingLines: ranked.count,
 		Truncated:     ranked.count > len(matches),
 		Matches:       matches,
-	}, nil
+	}
+	if sections {
+		response.Unit = "section"
+		response.MatchingSections = &ranked.count
+		response.MatchingLines = ranked.sectionMatchingLines
+	}
+	return response, nil
 }
 
 // A deadline is a search budget failure even when Git was the operation
@@ -130,9 +145,10 @@ func searchScanError(ctx context.Context, err error) error {
 // hits per score. Input documents arrive in path order, and lines in physical
 // order, so ties need no sorting and memory does not grow with hit count.
 type searchRanking struct {
-	buckets [][]searchMatch
-	limit   int
-	count   int
+	buckets              [][]searchMatch
+	limit                int
+	count                int
+	sectionMatchingLines int
 }
 
 func newSearchRanking(termCount, limit int) *searchRanking {
@@ -149,13 +165,7 @@ func (r *searchRanking) addDocument(ctx context.Context, path, body string, term
 		if newline {
 			text = strings.TrimSuffix(text, "\r")
 		}
-		score, first := 0, len(text)
-		for _, term := range terms {
-			if loc := term.FindStringIndex(text); loc != nil {
-				score++
-				first = min(first, loc[0])
-			}
-		}
+		score, first := scoreSearchLine(text, terms)
 		if score == 0 {
 			continue
 		}
@@ -174,6 +184,17 @@ func (r *searchRanking) addDocument(ctx context.Context, path, body string, term
 		})
 	}
 	return nil
+}
+
+func scoreSearchLine(text string, terms []*regexp.Regexp) (score, first int) {
+	first = len(text)
+	for _, term := range terms {
+		if loc := term.FindStringIndex(text); loc != nil {
+			score++
+			first = min(first, loc[0])
+		}
+	}
+	return score, first
 }
 
 func (r *searchRanking) matches() []searchMatch {
