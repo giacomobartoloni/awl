@@ -19,7 +19,7 @@ type searchSignals struct {
 
 // ranked search uses the same source spans and literal eligibility as section
 // mode. Signals only reorder actual matching candidates.
-func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, fullText bool) (searchResponse, error) {
+func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, fullText, related bool) (searchResponse, error) {
 	revision, err := headCommit(p)
 	if err != nil {
 		return searchResponse{}, err
@@ -33,9 +33,18 @@ func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, f
 	r := newSearchRanking(len(terms), limit)
 	var candidates []searchMatch
 	corpus := newLiteralCorpus(len(terms))
+	var graph *searchGraph
+	if related {
+		graph = newSearchGraph(blobs)
+	}
 	err = scanSearchBlobs(ctx, p, blobs, func(path, body string) error {
 		if fullText {
 			if err := corpus.add(ctx, path, body, terms); err != nil {
+				return err
+			}
+		}
+		if graph != nil {
+			if err := graph.add(ctx, path, body); err != nil {
 				return err
 			}
 		}
@@ -66,12 +75,19 @@ func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, f
 		}
 	}
 	hits := diverseMatches(candidates, limit)
-	return searchResponse{
+	response := searchResponse{
 		Status: "ok", Project: p.Slug, Revision: revision,
 		Unit: "section", RankingMode: mode,
 		MatchingLines: r.sectionMatchingLines, MatchingSections: &r.count,
 		Truncated: r.count > len(hits), Matches: hits,
-	}, nil
+	}
+	if graph != nil {
+		response.Related, err = graph.expand(ctx, p, hits)
+		if err != nil {
+			return searchResponse{}, err
+		}
+	}
+	return response, nil
 }
 
 func rankSignals(hit searchMatch, anchor string, terms []*regexp.Regexp) *searchSignals {

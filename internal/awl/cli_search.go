@@ -20,8 +20,9 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	sections := fs.Bool("sections", false, "return heading-aware source passages")
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
 	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")
+	related := fs.Bool("related", false, "include explicit one-hop related documents")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text and --json"))
+		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --related and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -36,8 +37,8 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		return c.emitError(err)
 	}
 	var response searchResponse
-	if *ranked || *fullText {
-		response, err = rankedSearch(p, prefix, terms, *limit, *fullText)
+	if *ranked || *fullText || *related {
+		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
 	} else {
 		response, err = searchDocuments(p, prefix, terms, *limit, *sections)
 	}
@@ -78,6 +79,16 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		}
 		if _, err := fmt.Fprintf(c.stdout, "%q:%d (terms=%d, excerpt_start_byte=%d, excerpt_truncated=%t) %q\n", hit.Path, hit.Line, hit.MatchedTerms, hit.ExcerptStartByte, hit.ExcerptTruncated, hit.Excerpt); err != nil {
 			return 4
+		}
+	}
+	if response.Related != nil {
+		if _, err := fmt.Fprintf(c.stdout, "related: %d truncated=%t unresolved=%d\n", len(response.Related.Items), response.Related.Truncated, response.Related.Unresolved); err != nil {
+			return 4
+		}
+		for _, item := range response.Related.Items {
+			if _, err := fmt.Fprintf(c.stdout, "related %s %q:%d-%d via %q:%d -> %q %q\n", item.Direction, item.Path, item.StartLine, item.EndLine, item.LinkSource, item.LinkLine, item.LinkTarget, item.Excerpt); err != nil {
+				return 4
+			}
 		}
 	}
 	return 0

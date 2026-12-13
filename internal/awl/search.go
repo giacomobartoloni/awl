@@ -28,15 +28,16 @@ type searchMatch struct {
 }
 
 type searchResponse struct {
-	Status           string        `json:"status"`
-	Project          string        `json:"project"`
-	Revision         string        `json:"revision"`
-	MatchingLines    int           `json:"matching_lines"`
-	Truncated        bool          `json:"truncated"`
-	Matches          []searchMatch `json:"matches"`
-	Unit             string        `json:"unit,omitempty"`
-	MatchingSections *int          `json:"matching_sections,omitempty"`
-	RankingMode      string        `json:"ranking_mode,omitempty"`
+	Status           string         `json:"status"`
+	Project          string         `json:"project"`
+	Revision         string         `json:"revision"`
+	MatchingLines    int            `json:"matching_lines"`
+	Truncated        bool           `json:"truncated"`
+	Matches          []searchMatch  `json:"matches"`
+	Unit             string         `json:"unit,omitempty"`
+	MatchingSections *int           `json:"matching_sections,omitempty"`
+	RankingMode      string         `json:"ranking_mode,omitempty"`
+	Related          *searchRelated `json:"related,omitempty"`
 }
 
 // compileSearchTerms uses Unicode simple case folding, not a user-supplied
