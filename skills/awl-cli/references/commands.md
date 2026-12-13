@@ -74,6 +74,18 @@ JSON reports `status`, `project`, `revision`, `matching_lines`, `truncated`, and
 
 No match is a successful empty result, not evidence that the underlying concept is absent. No partial success is returned when the scan fails. The scan is bounded to 4096 documents, 128 MiB total blob bytes, existing Git per-command output limits, and a 45-second scan deadline; narrow the directory on limit failure. Search does not sync, write an index, create audit commits, or search the source checkout. A subsequent read may observe a newer revision; compare revisions before relying on coordinates. A hit is not proof of authority, factual correctness, or implementation status.
 
+### Experimental structural passages
+
+```sh
+awl search --query divergence --sections --limit 10 --json
+```
+
+Without `--sections`, behavior and response fields are unchanged. The optional mode partitions documents at supported top-level ATX and single-line setext headings, retaining heading ancestry. A closed leading frontmatter block is not parsed as headings; fenced code blocks suppress heading detection. This is a deliberately limited scanner, not a complete CommonMark parser (nested container blocks, HTML blocks, multiline setext and other extensions are not guaranteed).
+
+Each matching section yields at most one hit, anchored to its highest-scoring physical line (earliest on ties). Sections are non-overlapping: a parent heading's own content ends before the next heading, including a child. Preamble or unheaded text is one section. Matching and score remain identical to line mode; heading ancestry is not a new ranking signal. Rank by anchor score, path and source order.
+
+JSON adds `unit: "section"`, `matching_sections`, and per-hit `section` with inclusive physical `start_line`, `end_line`, `excerpt_start_line`, `excerpt_end_line`, and `headings` (line, level, title, truncated). `line` remains the matching anchor; `matching_lines` counts all original matched lines. Top-level `truncated` refers to omitted matching sections. `excerpt_start_byte` is relative to the excerpt's first physical line. Passages are contiguous original bytes, up to 1024 bytes including original line terminators where present; an oversized anchor uses the existing UTF-8 match-centered clipping. `excerpt_truncated` means the passage does not contain the whole section. Heading titles are display context, independently capped at 128 UTF-8 bytes each, with explicit truncation; at most six headings. They are additional payload, not part of the 1024-byte excerpt budget. A heading path is not a claim of authority. No links are followed and no new storage or writes are introduced.
+
 ## Create a new document
 
 ```sh
