@@ -2,6 +2,7 @@ package awl
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -30,11 +31,31 @@ func safeListPrefix(raw string) (string, error) {
 // listDocuments enumerates regular Markdown blobs in one committed managed
 // snapshot. It never traverses the source worktree or creates a Git commit.
 func listDocuments(p project, revision, prefix string) ([]string, error) {
-	out, err := git(p.GitDir, nil, nil, "ls-tree", "-r", "-z", revision)
+	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
+	defer cancel()
+	blobs, err := listDocumentBlobs(ctx, p, revision, prefix)
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{}
+	paths := make([]string, 0, len(blobs))
+	for _, blob := range blobs {
+		paths = append(paths, blob.path)
+	}
+	return paths, nil
+}
+
+type documentBlob struct {
+	path string
+	oid  string
+}
+
+// listDocumentBlobs shares the managed-document scope between listing and search.
+func listDocumentBlobs(ctx context.Context, p project, revision, prefix string) ([]documentBlob, error) {
+	out, err := gitContext(ctx, p.GitDir, localInspectionEnv(), nil, "ls-tree", "-r", "-z", revision)
+	if err != nil {
+		return nil, err
+	}
+	blobs := []documentBlob{}
 	for _, record := range bytes.Split(out, []byte{0}) {
 		if len(record) == 0 {
 			continue
@@ -60,8 +81,8 @@ func listDocuments(p project, revision, prefix string) ([]string, error) {
 		if prefix != "" && !strings.HasPrefix(name, prefix+"/") {
 			continue
 		}
-		paths = append(paths, name)
+		blobs = append(blobs, documentBlob{path: name, oid: info[2]})
 	}
-	sort.Strings(paths)
-	return paths, nil
+	sort.Slice(blobs, func(i, j int) bool { return blobs[i].path < blobs[j].path })
+	return blobs, nil
 }

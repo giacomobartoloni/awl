@@ -18,6 +18,7 @@ Prefer text for direct comprehension; use `--json` for structured metadata, exac
 | Restore missing storage | `awl recover [--json]` |
 | Sync (may push) | `awl sync [--json]` |
 | List/read | `awl ls [DIRECTORY]`, `awl read DOCUMENT.md` |
+| Search | `awl search --query TEXT [--query TEXT ...] --json` |
 | Create | `awl create DOCUMENT.md --input FILE` |
 | Edit body | `awl edit DOCUMENT.md --input FILE` |
 | Move | `awl move SOURCE.md DESTINATION.md` |
@@ -28,7 +29,7 @@ Prefer text for direct comprehension; use `--json` for structured metadata, exac
 
 1. Check `command -v awl`, help/version and `awl doctor`. A development build identifier does not prove a release. Doctor is offline and read-only; inspect individual checks and readiness, not just its exit code.
 2. Confirm project and revision with `awl ls --json`. A leading `--project SLUG` checks identity; it cannot select another repository. Obtain explicit authorization before initialization, configuration changes or recovery.
-3. Read the document or YAML pointer before editing. Document mutations require Git author identity. Use the narrowest command: `edit` replaces one unique exact body match; `metadata` handles supported frontmatter. Create never overwrites; move refuses occupied destinations and does not rewrite links or frontmatter.
+3. Use search for discovery: repeat literal queries for alternative terms, inspect original line excerpts and their revision, then read the document and verify current source code or decisions. A match is not proof of authority or current implementation. Read the document or YAML pointer before editing. Document mutations require Git author identity. Use the narrowest command: `edit` replaces one unique exact body match; `metadata` handles supported frontmatter. Create never overwrites; move refuses occupied destinations and does not rewrite links or frontmatter.
 4. Supply stable `--request-id` values for retriable writes. Inspect ambiguous outcomes, then retry with the **original ID and identical payload**.
 5. Check exit code, overall status, every member outcome/error, and read back changes. Failed/no-op requests may create audit-only commits. Never report partial `apply` success as complete.
 
