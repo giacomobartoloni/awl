@@ -3,6 +3,7 @@ package awl
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -226,7 +227,7 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	if status.Status == "missing" {
 		for _, stmt := range []string{
 			ftsSchema, indexStateSchema, indexLinksSchema,
-			"PRAGMA application_id=1096240201", "PRAGMA user_version=1",
+			fmt.Sprintf("PRAGMA application_id=%d", searchIndexAppID), fmt.Sprintf("PRAGMA user_version=%d", searchIndexVersion),
 		} {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return status, err

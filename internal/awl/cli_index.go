@@ -23,7 +23,7 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 	if c.jsonOut {
 		return c.encode(status)
 	}
-	if _, err := fmt.Fprintf(c.stdout, "project: %q\nstatus: %s\nrevision: %s\ndocument_fingerprint: %s\nindexed_fingerprint: %s\nindexed_revision: %s\nsections: %d\nrebuilt: %t\n", status.Project, status.Status, status.Revision, status.Fingerprint, status.Indexed, status.BuiltAt, status.Sections, status.Rebuilt); err != nil {
+	if _, err := fmt.Fprintf(c.stdout, "project: %q\nstatus: %s\nrevision: %s\ndocument_fingerprint: %s\nindexed_fingerprint: %s\nindexed_revision: %s\nsections: %d\nrebuilt: %t\ngraph_truncated: %t\nunresolved_links: %d\n", status.Project, status.Status, status.Revision, status.Fingerprint, status.Indexed, status.BuiltAt, status.Sections, status.Rebuilt, status.GraphTruncated, status.UnresolvedLinks); err != nil {
 		return 4
 	}
 	return 0

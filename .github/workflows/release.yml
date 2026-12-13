@@ -39,6 +39,8 @@ jobs:
         run: |
           go run ./cmd/awl --version
           go run ./cmd/awl --help
+      - name: Verify embedded SQLite FTS5 and cache safety
+        run: go test -count=1 -run 'TestSQLiteFTS5DriverAndPhraseQuery|TestSQLiteIndexRejectsUnknownDatabase' ./internal/awl
       - name: Verify managed storage recovery
         if: matrix.os != 'windows-latest'
         run: go test -count=1 -run 'TestCLIContractRecover|TestRecoveryExclusivePublication' ./internal/awl

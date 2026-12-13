@@ -8,7 +8,7 @@ import (
 func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable response")
 	var queries []string
-	fs.Func("query", "literal search term (repeatable)", func(value string) error {
+	fs.Func("query", "search term (repeatable; token phrase with --fts5)", func(value string) error {
 		if len(queries) >= maxSearchQueries {
 			return fail("USAGE", "too many search terms")
 		}
