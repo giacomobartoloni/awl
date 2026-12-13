@@ -19,19 +19,23 @@ CREATE TABLE index_state(
 	singleton INTEGER PRIMARY KEY CHECK(singleton=1),
 	fingerprint TEXT NOT NULL,
 	revision TEXT NOT NULL,
-	sections INTEGER NOT NULL
+	sections INTEGER NOT NULL,
+	graph_truncated INTEGER NOT NULL,
+	unresolved_links INTEGER NOT NULL
 );
 `
 
 type indexStatus struct {
-	Status      string `json:"status"`
-	Project     string `json:"project"`
-	Revision    string `json:"revision"`
-	Fingerprint string `json:"document_fingerprint"`
-	Indexed     string `json:"indexed_fingerprint,omitempty"`
-	BuiltAt     string `json:"indexed_revision,omitempty"`
-	Sections    int    `json:"sections"`
-	Rebuilt     bool   `json:"rebuilt"`
+	Status          string `json:"status"`
+	Project         string `json:"project"`
+	Revision        string `json:"revision"`
+	Fingerprint     string `json:"document_fingerprint"`
+	Indexed         string `json:"indexed_fingerprint,omitempty"`
+	BuiltAt         string `json:"indexed_revision,omitempty"`
+	Sections        int    `json:"sections"`
+	Rebuilt         bool   `json:"rebuilt"`
+	GraphTruncated  bool   `json:"graph_truncated"`
+	UnresolvedLinks int    `json:"unresolved_links"`
 }
 
 // Hash the ordered managed Markdown path/blob pairs, not the entire Git
@@ -154,7 +158,7 @@ func readIndexCheckpoint(ctx context.Context, tx *sql.Tx, status *indexStatus) e
 	if !valid {
 		return nil
 	}
-	err = tx.QueryRowContext(ctx, "SELECT fingerprint,revision,sections FROM index_state WHERE singleton=1").Scan(&status.Indexed, &status.BuiltAt, &status.Sections)
+	err = tx.QueryRowContext(ctx, "SELECT fingerprint,revision,sections,graph_truncated,unresolved_links FROM index_state WHERE singleton=1").Scan(&status.Indexed, &status.BuiltAt, &status.Sections, &status.GraphTruncated, &status.UnresolvedLinks)
 	if err == sql.ErrNoRows {
 		return fail("INDEX_INVALID", "search index has no committed checkpoint")
 	}
@@ -221,7 +225,7 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	status.Revision, blobs = statusNow.Revision, currentBlobs
 	if status.Status == "missing" {
 		for _, stmt := range []string{
-			ftsSchema, indexStateSchema,
+			ftsSchema, indexStateSchema, indexLinksSchema,
 			"PRAGMA application_id=1096240201", "PRAGMA user_version=1",
 		} {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
@@ -229,24 +233,31 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 			}
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM sections_fts"); err != nil {
-			return status, err
+		for _, stmt := range []string{"DELETE FROM sections_fts", "DELETE FROM links"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return status, err
+			}
 		}
 	}
-	count, err := populateFTS(ctx, tx, p, blobs)
+	graph := newSearchGraph(blobs)
+	count, err := populateFTS(ctx, tx, p, blobs, graph)
 	if err != nil {
+		return status, err
+	}
+	if err := writeIndexedLinks(ctx, tx, graph); err != nil {
 		return status, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO sections_fts(sections_fts) VALUES('integrity-check')"); err != nil {
 		return status, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO index_state(singleton,fingerprint,revision,sections) VALUES(1,?,?,?)", status.Fingerprint, status.Revision, count); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO index_state(singleton,fingerprint,revision,sections,graph_truncated,unresolved_links) VALUES(1,?,?,?,?,?)", status.Fingerprint, status.Revision, count, graph.truncated, graph.unresolved); err != nil {
 		return status, err
 	}
 	if err := tx.Commit(); err != nil {
 		return status, err
 	}
 	status.Status, status.Indexed, status.BuiltAt, status.Sections, status.Rebuilt = "current", status.Fingerprint, status.Revision, count, true
+	status.GraphTruncated, status.UnresolvedLinks = graph.truncated, graph.unresolved
 	// Report the indexed snapshot separately if Git advanced after commit.
 	now, _, err := captureIndexSnapshot(ctx, p)
 	if err != nil {

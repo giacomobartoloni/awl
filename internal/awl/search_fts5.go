@@ -32,7 +32,19 @@ type ftsCandidate struct {
 // phrases rather than exposing operators, wildcard expansion, or SQL.
 func ftsExpression(queries []string) string {
 	phrases := make([]string, 0, len(queries))
+	var unique []string
 	for _, query := range queries {
+		duplicate := false
+		for _, prior := range unique {
+			if strings.EqualFold(prior, query) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		unique = append(unique, query)
 		phrases = append(phrases, "\""+strings.ReplaceAll(query, "\"", "\"\"")+"\"")
 	}
 	return strings.Join(phrases, " OR ")
@@ -47,7 +59,7 @@ func openSearchDatabase(dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
-func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlob) (int, error) {
+func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlob, graph *searchGraph) (int, error) {
 	oids := make(map[string]string, len(blobs))
 	for _, blob := range blobs {
 		oids[blob.path] = blob.oid
@@ -61,6 +73,9 @@ func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlo
 	err = scanSearchBlobs(ctx, p, blobs, func(path, body string) error {
 		md, err := parseSearchMarkdown(ctx, body)
 		if err != nil {
+			return err
+		}
+		if err := graph.addMarkdown(ctx, path, body, md); err != nil {
 			return err
 		}
 		return walkMarkdownSections(ctx, body, md, func(start, end, first, last int, headings []searchHeading) error {
@@ -181,7 +196,7 @@ func ftsPassage(path, body string, first, last int, headings []searchHeading, te
 	}
 }
 
-func persistentFTSSearch(p project, prefix string, queries []string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
+func persistentFTSSearch(p project, prefix string, queries []string, terms []*regexp.Regexp, limit int, related bool) (searchResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
 	defer cancel()
 	status, blobs, err := captureIndexSnapshot(ctx, p)
@@ -210,7 +225,17 @@ func persistentFTSSearch(p project, prefix string, queries []string, terms []*re
 	case "stale":
 		return searchResponse{}, fail("INDEX_STALE", "run awl index --refresh before FTS5 search")
 	}
-	return ftsResponse(ctx, tx, p, status.Revision, prefix, blobs, queries, terms, limit)
+	response, err := ftsResponse(ctx, tx, p, status.Revision, prefix, blobs, queries, terms, limit)
+	if err != nil {
+		return searchResponse{}, err
+	}
+	if related {
+		response.Related, err = indexedRelated(ctx, tx, p, blobs, prefix, response.Matches, status)
+		if err != nil {
+			return searchResponse{}, err
+		}
+	}
+	return response, nil
 }
 
 func ftsResponse(ctx context.Context, tx *sql.Tx, p project, revision, prefix string, blobs []documentBlob, queries []string, terms []*regexp.Regexp, limit int) (searchResponse, error) {
@@ -230,7 +255,7 @@ func ftsResponse(ctx context.Context, tx *sql.Tx, p project, revision, prefix st
 	}
 	return searchResponse{
 		Status: "ok", Project: p.Slug, Revision: revision, Unit: "section",
-		RankingMode: "sqlite-fts5", MatchingSections: &count,
+		RankingMode: "sqlite-fts5", MatchingSections: &count, MatchingLinesUnavailable: true,
 		Truncated: count > len(hits), Matches: hits,
 	}, nil
 }

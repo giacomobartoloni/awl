@@ -11,22 +11,23 @@ const (
 )
 
 type contextResponse struct {
-	Status           string `json:"status"`
-	Project          string `json:"project"`
-	Revision         string `json:"revision"`
-	RankingMode      string `json:"ranking_mode"`
-	MatchingLines    int    `json:"matching_lines"`
-	MatchingSections int    `json:"matching_sections"`
-	SearchTruncated  bool   `json:"search_truncated"`
-	RelatedTruncated bool   `json:"related_truncated"`
-	UnresolvedLinks  int    `json:"unresolved_links"`
-	ContextBudget    int    `json:"context_budget_bytes"`
-	ContextBytes     int    `json:"context_bytes"`
-	Included         int    `json:"included_items"`
-	Omitted          int    `json:"omitted_items"`
-	Unanchored       int    `json:"unanchored_items"`
-	Duplicates       int    `json:"duplicate_items"`
-	Context          string `json:"context"`
+	Status                   string `json:"status"`
+	Project                  string `json:"project"`
+	Revision                 string `json:"revision"`
+	RankingMode              string `json:"ranking_mode"`
+	MatchingLines            int    `json:"matching_lines"`
+	MatchingLinesUnavailable bool   `json:"matching_lines_unavailable,omitempty"`
+	MatchingSections         int    `json:"matching_sections"`
+	SearchTruncated          bool   `json:"search_truncated"`
+	RelatedTruncated         bool   `json:"related_truncated"`
+	UnresolvedLinks          int    `json:"unresolved_links"`
+	ContextBudget            int    `json:"context_budget_bytes"`
+	ContextBytes             int    `json:"context_bytes"`
+	Included                 int    `json:"included_items"`
+	Omitted                  int    `json:"omitted_items"`
+	Unanchored               int    `json:"unanchored_items"`
+	Duplicates               int    `json:"duplicate_items"`
+	Context                  string `json:"context"`
 }
 
 type evidenceSpan struct {
@@ -42,7 +43,7 @@ func assembleSearchContext(response searchResponse, budget int) contextResponse 
 	out := contextResponse{
 		Status: response.Status, Project: response.Project, Revision: response.Revision,
 		RankingMode: response.RankingMode, MatchingLines: response.MatchingLines,
-		SearchTruncated: response.Truncated, ContextBudget: budget,
+		SearchTruncated: response.Truncated, ContextBudget: budget, MatchingLinesUnavailable: response.MatchingLinesUnavailable,
 	}
 	if response.MatchingSections != nil {
 		out.MatchingSections = *response.MatchingSections

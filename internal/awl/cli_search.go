@@ -23,7 +23,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	related := fs.Bool("related", false, "include explicit one-hop related documents")
 	fts := fs.Bool("fts5", false, "search token phrases using SQLite FTS5")
 	contextBytes := fs.Int("context-bytes", 0, "compose evidence within a UTF-8 byte budget")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *fts && (*sections || *ranked || *fullText || *related) || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *fts && (*sections || *ranked || *fullText) || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
 		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --fts5, --related, --context-bytes 256-65536 and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
@@ -40,7 +40,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	}
 	var response searchResponse
 	if *fts {
-		response, err = persistentFTSSearch(p, prefix, queries, terms, *limit)
+		response, err = persistentFTSSearch(p, prefix, queries, terms, *limit, *related)
 	} else if *ranked || *fullText || *related || *contextBytes > 0 {
 		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
 	} else {
@@ -62,7 +62,11 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if c.jsonOut {
 		return c.encode(response)
 	}
-	if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nmatching_lines: %d\ntruncated: %t\n", response.Project, response.Revision, response.MatchingLines, response.Truncated); err != nil {
+	lineCount := fmt.Sprint(response.MatchingLines)
+	if response.MatchingLinesUnavailable {
+		lineCount = "unavailable"
+	}
+	if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nmatching_lines: %s\ntruncated: %t\n", response.Project, response.Revision, lineCount, response.Truncated); err != nil {
 		return 4
 	}
 	if response.MatchingSections != nil {
