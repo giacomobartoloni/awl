@@ -43,8 +43,12 @@ func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, f
 				return err
 			}
 		}
+		md, err := parseSearchMarkdown(ctx, body)
+		if err != nil {
+			return err
+		}
 		if graph != nil {
-			if err := graph.add(ctx, path, body); err != nil {
+			if err := graph.addMarkdown(ctx, path, body, md); err != nil {
 				return err
 			}
 		}
@@ -58,7 +62,7 @@ func rankedSearch(p project, prefix string, terms []*regexp.Regexp, limit int, f
 				best = best[:maxRankedPerDocument]
 			}
 		}
-		if err := r.addSections(ctx, path, body, terms); err != nil {
+		if err := r.addMarkdownSections(ctx, path, body, terms, md); err != nil {
 			return err
 		}
 		candidates = append(candidates, best...)

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/yuin/goldmark/v2/ast"
 )
 
 const maxHeadingBytes = 128
@@ -24,71 +26,54 @@ type searchSection struct {
 	Headings         []searchHeading `json:"headings"`
 }
 
-// addSections partitions a document at supported top-level headings. Each
-// section contributes at most one hit, anchored to its best matching line.
+// Partition at document-level Goldmark headings. Nested headings do not
+// become section boundaries. Retain original source bytes and line ranges.
 func (r *searchRanking) addSections(ctx context.Context, path, body string, terms []*regexp.Regexp) error {
-	frontmatterEnd, err := searchFrontmatterEnd(ctx, body)
+	md, err := parseSearchMarkdown(ctx, body)
 	if err != nil {
 		return err
 	}
-	start, startLine, line := 0, 1, 1
+	return r.addMarkdownSections(ctx, path, body, terms, md)
+}
+
+func (r *searchRanking) addMarkdownSections(ctx context.Context, path, body string, terms []*regexp.Regexp, md searchMarkdown) error {
+	start, startLine := 0, 1
+	positions := searchSourcePosition{body: body}
 	var headings []searchHeading
-	var fence byte
-	var fenceLen int
-	for pos := 0; pos < len(body); {
-		if ctx.Err() != nil {
-			return searchScanError(ctx, ctx.Err())
+	for node := md.root.FirstChild(); node != nil; node = node.NextSibling() {
+		if err := ctx.Err(); err != nil {
+			return searchScanError(ctx, err)
 		}
-		text, next := physicalLine(body, pos)
-		level, title := 0, ""
-		if pos >= frontmatterEnd {
-			marker, length, suffix := fenceMarker(text)
-			switch {
-			case fence != 0:
-				if marker == fence && length >= fenceLen && strings.Trim(suffix, " \t") == "" {
-					fence, fenceLen = 0, 0
-				}
-			case length >= 3 && (marker != '`' || !strings.ContainsRune(suffix, '`')):
-				fence, fenceLen = marker, length
-			default:
-				level, title = atxHeading(text)
-				if level == 0 && next < len(body) && setextTitle(text) {
-					underline, after := physicalLine(body, next)
-					level = setextLevel(underline)
-					if level != 0 {
-						title = strings.TrimSpace(text)
-						next = after
-					}
-				}
+		heading, ok := node.(*ast.Heading)
+		if !ok {
+			continue
+		}
+		if heading.Pos() < 0 || heading.Pos() >= len(md.source) {
+			return fail("INTERNAL_ERROR", "Markdown heading has no valid source position")
+		}
+		pos, line := positions.at(md.offset + heading.Pos())
+		if pos > start {
+			if err := r.addSection(ctx, path, body[start:pos], startLine, line-1, headings, terms); err != nil {
+				return err
 			}
 		}
-		if level != 0 {
-			if pos > start {
-				if err := r.addSection(ctx, path, body[start:pos], startLine, line-1, headings, terms); err != nil {
-					return err
-				}
-			}
-			for len(headings) > 0 && headings[len(headings)-1].Level >= level {
-				headings = headings[:len(headings)-1]
-			}
-			short := title
-			if len(short) > maxHeadingBytes {
-				end := maxHeadingBytes
-				for !utf8.RuneStart(short[end]) {
-					end--
-				}
-				short = short[:end]
-			}
-			headings = append(headings, searchHeading{Line: line, Level: level, Title: strings.Clone(short), Truncated: len(short) != len(title)})
-			start, startLine = pos, line
+		for len(headings) > 0 && headings[len(headings)-1].Level >= heading.Level {
+			headings = headings[:len(headings)-1]
 		}
-		// A setext heading consumes two physical lines; a final line need
-		// not have a terminator.
-		line += physicalLineCount(body[pos:next])
-		pos = next
+		title := md.headingTitle(heading)
+		short := title
+		if len(short) > maxHeadingBytes {
+			end := maxHeadingBytes
+			for !utf8.RuneStart(short[end]) {
+				end--
+			}
+			short = short[:end]
+		}
+		headings = append(headings, searchHeading{Line: line, Level: heading.Level, Title: strings.Clone(short), Truncated: len(short) != len(title)})
+		start, startLine = pos, line
 	}
 	if start < len(body) {
-		return r.addSection(ctx, path, body[start:], startLine, line-1, headings, terms)
+		return r.addSection(ctx, path, body[start:], startLine, startLine+physicalLineCount(body[start:])-1, headings, terms)
 	}
 	return nil
 }
@@ -129,65 +114,6 @@ func searchFrontmatterEnd(ctx context.Context, body string) (int, error) {
 		pos = after
 	}
 	return 0, nil
-}
-
-// Only up to three leading ASCII spaces are recognized for top-level markup.
-func headingIndent(text string) (string, bool) {
-	trimmed := strings.TrimLeft(text, " ")
-	return trimmed, len(text)-len(trimmed) <= 3 && !strings.HasPrefix(trimmed, "\t")
-}
-
-func fenceMarker(text string) (byte, int, string) {
-	text, ok := headingIndent(text)
-	if !ok || text == "" || text[0] != '`' && text[0] != '~' {
-		return 0, 0, ""
-	}
-	marker := text[0]
-	n := len(text) - len(strings.TrimLeft(text, string(marker)))
-	return marker, n, text[n:]
-}
-
-func atxHeading(text string) (int, string) {
-	text, ok := headingIndent(text)
-	if !ok {
-		return 0, ""
-	}
-	n := len(text) - len(strings.TrimLeft(text, "#"))
-	if n < 1 || n > 6 || n < len(text) && text[n] != ' ' && text[n] != '\t' {
-		return 0, ""
-	}
-	title := strings.Trim(text[n:], " \t")
-	without := strings.TrimRight(title, "#")
-	if without == "" || strings.HasSuffix(without, " ") || strings.HasSuffix(without, "\t") {
-		title = strings.TrimRight(without, " \t")
-	}
-	return n, title
-}
-
-func setextTitle(text string) bool {
-	text, ok := headingIndent(text)
-	text = strings.TrimSpace(text)
-	if !ok || text == "" || strings.ContainsAny(text[:1], "#>`~*-+|<") {
-		return false
-	}
-	// Avoid treating common ordered-list markers as a plain title.
-	digits := strings.TrimLeft(text, "0123456789")
-	return digits == text || !strings.HasPrefix(digits, ". ") && !strings.HasPrefix(digits, ") ")
-}
-
-func setextLevel(text string) int {
-	text, ok := headingIndent(text)
-	text = strings.TrimRight(text, " \t")
-	if !ok || text == "" {
-		return 0
-	}
-	if strings.Trim(text, "=") == "" {
-		return 1
-	}
-	if strings.Trim(text, "-") == "" {
-		return 2
-	}
-	return 0
 }
 
 func (r *searchRanking) addSection(ctx context.Context, path, body string, startLine, endLine int, headings []searchHeading, terms []*regexp.Regexp) error {
