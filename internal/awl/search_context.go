@@ -75,7 +75,11 @@ func assembleSearchContext(response searchResponse, budget int) contextResponse 
 				fmt.Fprintf(&headingText, "heading line=%d level=%d truncated=%t %q\n", heading.Line, heading.Level, heading.Truncated, heading.Title)
 			}
 		}
-		header := fmt.Sprintf("--- direct path=%q lines=%d-%d start_byte=%d anchor=%d excerpt_truncated=%t\n", hit.Path, start, end, hit.ExcerptStartByte, hit.Line, hit.ExcerptTruncated)
+		kind := "direct"
+		if hit.FTSAnchor != "" {
+			kind = "fts5-" + hit.FTSAnchor
+		}
+		header := fmt.Sprintf("--- %s path=%q lines=%d-%d start_byte=%d anchor=%d excerpt_truncated=%t\n", kind, hit.Path, start, end, hit.ExcerptStartByte, hit.Line, hit.ExcerptTruncated)
 		span := evidenceSpan{path: hit.Path, start: start, end: end, offset: hit.ExcerptStartByte, excerpt: hit.Excerpt}
 		if add(span, header+headingText.String()+hit.Excerpt+"\n\n") {
 			includedSections[hit.Path] = append(includedSections[hit.Path], [2]int{sectionStart, sectionEnd})

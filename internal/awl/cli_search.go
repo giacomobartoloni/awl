@@ -21,9 +21,10 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
 	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")
 	related := fs.Bool("related", false, "include explicit one-hop related documents")
+	fts := fs.Bool("fts5", false, "search token phrases using SQLite FTS5")
 	contextBytes := fs.Int("context-bytes", 0, "compose evidence within a UTF-8 byte budget")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --related, --context-bytes 256-65536 and --json"))
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *fts && (*sections || *ranked || *fullText || *related) || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
+		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --fts5, --related, --context-bytes 256-65536 and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -38,7 +39,9 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		return c.emitError(err)
 	}
 	var response searchResponse
-	if *ranked || *fullText || *related || *contextBytes > 0 {
+	if *fts {
+		response, err = ephemeralFTSSearch(p, prefix, queries, terms, *limit)
+	} else if *ranked || *fullText || *related || *contextBytes > 0 {
 		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
 	} else {
 		response, err = searchDocuments(p, prefix, terms, *limit, *sections)
@@ -73,6 +76,11 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		}
 	}
 	for _, hit := range response.Matches {
+		if hit.BM25 != nil {
+			if _, err := fmt.Fprintf(c.stdout, "bm25: %.9g anchor=%s\n", *hit.BM25, hit.FTSAnchor); err != nil {
+				return 4
+			}
+		}
 		if hit.Ranking != nil {
 			if _, err := fmt.Fprintf(c.stdout, "signals: whole=%d heading=%d path=%d corpus=%.6f\n", hit.Ranking.WholeTerms, hit.Ranking.HeadingTerms, hit.Ranking.PathTerms, hit.Ranking.CorpusScore); err != nil {
 				return 4

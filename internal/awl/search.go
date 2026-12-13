@@ -25,6 +25,8 @@ type searchMatch struct {
 	ExcerptTruncated bool           `json:"excerpt_truncated"`
 	Section          *searchSection `json:"section,omitempty"`
 	Ranking          *searchSignals `json:"ranking,omitempty"`
+	BM25             *float64       `json:"bm25,omitempty"`
+	FTSAnchor        string         `json:"fts_anchor,omitempty"`
 }
 
 type searchResponse struct {
