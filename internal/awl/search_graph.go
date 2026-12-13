@@ -17,8 +17,9 @@ const (
 var markdownSearchLink = regexp.MustCompile(`\[\[([^\]\r\n]{1,512})\]\]|\[[^\]\r\n]{0,512}\]\(([^)\s]{1,512})\)`)
 
 type searchEdge struct {
-	from, to string
-	line     int
+	from, to  string
+	line      int
+	startByte int
 }
 
 type searchRelated struct {
@@ -32,6 +33,7 @@ type relatedEvidence struct {
 	Direction        string `json:"direction"`
 	LinkSource       string `json:"link_source"`
 	LinkLine         int    `json:"link_line"`
+	LinkStartByte    int    `json:"link_start_byte"`
 	LinkTarget       string `json:"link_target"`
 	StartLine        int    `json:"start_line"`
 	EndLine          int    `json:"end_line"`
@@ -93,14 +95,14 @@ func (g *searchGraph) add(ctx context.Context, source, body string) error {
 			continue
 		}
 		for _, match := range markdownSearchLink.FindAllStringSubmatchIndex(text, maxGraphLinksPerDoc-seen+1) {
-			if match[0] > 0 && (text[match[0]-1] == '!' || text[match[0]-1] == '\\') {
-				continue
-			}
 			if seen == maxGraphLinksPerDoc || len(g.edges) == maxGraphEdges {
 				g.truncated = true
 				return nil
 			}
 			seen++
+			if match[0] > 0 && (text[match[0]-1] == '!' || text[match[0]-1] == '\\') {
+				continue
+			}
 			wiki := match[2] >= 0
 			target := ""
 			if wiki {
@@ -114,7 +116,7 @@ func (g *searchGraph) add(ctx context.Context, source, body string) error {
 				continue
 			}
 			if source != resolved {
-				g.edges = append(g.edges, searchEdge{from: source, to: resolved, line: line})
+				g.edges = append(g.edges, searchEdge{from: source, to: resolved, line: line, startByte: match[0] + 1})
 			}
 		}
 	}
@@ -182,7 +184,7 @@ func (g *searchGraph) selectRelated(hits []searchMatch) *searchRelated {
 		}
 		result.Items = append(result.Items, relatedEvidence{
 			Path: target, Direction: direction,
-			LinkSource: edge.from, LinkLine: edge.line, LinkTarget: edge.to,
+			LinkSource: edge.from, LinkLine: edge.line, LinkStartByte: edge.startByte, LinkTarget: edge.to,
 		})
 	}
 	for _, hit := range hits {
@@ -239,7 +241,11 @@ func fillRelatedPreview(ctx context.Context, item *relatedEvidence, body string)
 		}
 		_, next := physicalLine(body, pos)
 		if line == wanted {
-			excerpt, first, last, offset := sectionExcerpt(body, pos, next, line, 0)
+			anchor := 0
+			if item.Direction == "backlink" {
+				anchor = item.LinkStartByte - 1
+			}
+			excerpt, first, last, offset := sectionExcerpt(body, pos, next, line, anchor)
 			item.Excerpt, item.StartLine, item.EndLine = excerpt, first, last
 			item.ExcerptStartByte, item.ExcerptTruncated = offset, len(excerpt) != len(body)
 			return nil

@@ -21,8 +21,9 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
 	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")
 	related := fs.Bool("related", false, "include explicit one-hop related documents")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --related and --json"))
+	contextBytes := fs.Int("context-bytes", 0, "compose evidence within a UTF-8 byte budget")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
+		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --related, --context-bytes 256-65536 and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -37,13 +38,23 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		return c.emitError(err)
 	}
 	var response searchResponse
-	if *ranked || *fullText || *related {
+	if *ranked || *fullText || *related || *contextBytes > 0 {
 		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
 	} else {
 		response, err = searchDocuments(p, prefix, terms, *limit, *sections)
 	}
 	if err != nil {
 		return c.emitError(err)
+	}
+	if *contextBytes > 0 {
+		assembled := assembleSearchContext(response, *contextBytes)
+		if c.jsonOut {
+			return c.encode(assembled)
+		}
+		if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nranking: %s\ncontext_bytes: %d/%d included=%d omitted=%d duplicates=%d search_truncated=%t related_truncated=%t unresolved=%d\n%s", assembled.Project, assembled.Revision, assembled.RankingMode, assembled.ContextBytes, assembled.ContextBudget, assembled.Included, assembled.Omitted, assembled.Duplicates, assembled.SearchTruncated, assembled.RelatedTruncated, assembled.UnresolvedLinks, assembled.Context); err != nil {
+			return 4
+		}
+		return 0
 	}
 	if c.jsonOut {
 		return c.encode(response)
@@ -86,7 +97,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 			return 4
 		}
 		for _, item := range response.Related.Items {
-			if _, err := fmt.Fprintf(c.stdout, "related %s %q:%d-%d via %q:%d -> %q %q\n", item.Direction, item.Path, item.StartLine, item.EndLine, item.LinkSource, item.LinkLine, item.LinkTarget, item.Excerpt); err != nil {
+			if _, err := fmt.Fprintf(c.stdout, "related %s %q:%d-%d via %q:%d:%d -> %q %q\n", item.Direction, item.Path, item.StartLine, item.EndLine, item.LinkSource, item.LinkLine, item.LinkStartByte, item.LinkTarget, item.Excerpt); err != nil {
 				return 4
 			}
 		}
