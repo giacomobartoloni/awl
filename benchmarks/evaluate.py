@@ -1,5 +1,6 @@
 """Evaluate only original bytes actually returned by AWL."""
 from collections import defaultdict
+from collections.abc import Sequence
 from statistics import mean
 
 import ir_measures
@@ -62,6 +63,68 @@ def merge_spans(spans):
         else:
             ranges.append((start, end))
     return by_path
+
+
+def _validated_span(span: Sequence[object], label: str) -> tuple[str, int, int]:
+    if not isinstance(span, (list, tuple)) or len(span) != 3:
+        raise ValueError(f"{label} must be a path and a half-open byte range")
+    path, start, end = span
+    if (
+        not isinstance(path, str)
+        or not path
+        or type(start) is not int
+        or type(end) is not int
+        or start < 0
+        or end <= start
+    ):
+        raise ValueError(f"{label} has an invalid source span")
+    return path, start, end
+
+
+def evidence_group_metrics(
+    groups: Sequence[Sequence[Sequence[tuple[str, int, int]]]],
+    returned_spans: Sequence[tuple[str, int, int]],
+) -> dict[str, object]:
+    """Score required groups (AND), alternatives (OR), and spans within an alternative (AND)."""
+    if not isinstance(groups, Sequence) or not isinstance(returned_spans, Sequence):
+        raise ValueError("evidence groups and returned spans must be sequences")
+    returned = merge_spans([
+        _validated_span(span, "returned span") for span in returned_spans
+    ])
+    if not groups:
+        return {
+            "required_groups": 0,
+            "covered_groups": 0,
+            "group_coverage": None,
+            "all_required_groups_covered": None,
+            "group_results": [],
+        }
+
+    group_results = []
+    for group in groups:
+        if not isinstance(group, Sequence) or not group:
+            raise ValueError("evidence group must contain at least one alternative")
+        alternative_results = []
+        for alternative in group:
+            if not isinstance(alternative, Sequence) or not alternative:
+                raise ValueError("evidence alternative must contain at least one span")
+            spans = [_validated_span(span, "gold span") for span in alternative]
+            alternative_results.append(
+                all(
+                    any(left <= start and end <= right for left, right in returned.get(path, []))
+                    for path, start, end in spans
+                )
+            )
+        group_results.append(any(alternative_results))
+
+    covered = sum(group_results)
+    return {
+        "required_groups": len(groups),
+        "covered_groups": covered,
+        "group_coverage": covered / len(groups),
+        "all_required_groups_covered": covered == len(groups),
+        "group_results": group_results,
+    }
 
 
 def evaluate_response(corpus, gold, response):
