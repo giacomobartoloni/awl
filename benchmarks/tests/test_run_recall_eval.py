@@ -7,8 +7,17 @@ import os
 import tempfile
 from unittest.mock import patch
 
-from recall_eval import DATASET_REVISION, PROTOCOL_ID, map_match_to_messages, render_session, stable_session_path
+from recall_eval import (
+    DATASET_REVISION,
+    PROTOCOL_ID,
+    _safe_output_path,
+    map_match_to_messages,
+    render_session,
+    sha256_file,
+    stable_session_path,
+)
 from run_recall_eval import (
+    ARMS,
     APPLY_MAX_REQUEST_BYTES,
     _json_response,
     _official_stats,
@@ -17,12 +26,15 @@ from run_recall_eval import (
     _map_response,
     _source_repo_clean,
     _verify_official_visibility,
+    _build_summary,
+    _observation_plan,
     invoke,
     load_prepared,
     load_official_scorer,
     measure_source_evidence,
     plan_apply_batches,
     reconstruct_context,
+    run_evaluation,
     session_level_qrels,
 )
 
@@ -178,6 +190,78 @@ class ScoringAndFailureTests(unittest.TestCase):
             ]},
         }
         self.assertEqual(session_level_qrels(evidence), {"single-session-or": {"s1": 1}})
+
+
+class SummaryTests(unittest.TestCase):
+    def test_preparation_rejects_broken_output_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = root / "dataset"
+            dataset.mkdir()
+            output = root / "output"
+            output.symlink_to(root / "missing", target_is_directory=True)
+
+            with self.assertRaisesRegex(ValueError, "must not be a symlink"):
+                _safe_output_path(dataset, output)
+
+    def test_runner_rejects_output_symlink_before_other_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            output.symlink_to(root / "missing", target_is_directory=True)
+
+            with self.assertRaisesRegex(ValueError, "must not be a symlink"):
+                run_evaluation(Path("unused"), Path("unused"), Path("unused"), output)
+
+    def test_observation_plan_is_deterministic(self):
+        args = (["q1", "q2"], ["q1"], {"q1"})
+        plan = _observation_plan(*args)
+        self.assertEqual(plan, _observation_plan(*args))
+        self.assertEqual(len(plan), 18)
+        self.assertEqual(sum(row.role == "quality" for row in plan), 6)
+        self.assertEqual(sum(row.role == "timing_repeat" for row in plan), 10)
+        self.assertEqual(sum(row.role == "context" for row in plan), 2)
+
+    def test_summary_includes_context_evidence_aggregation(self):
+        evidence = {"q1": {"alternatives": [{"session_id": "s1", "message": 0}]}}
+        source_evidence = {
+            "best_alternative_nonwhite_byte_coverage": 0.75,
+            "full_gold_message_delivered": False,
+            "evidence_density": 0.5,
+            "excerpt_bytes": 100,
+            "unique_original_source_bytes": 80,
+            "gold_or_group_visible": True,
+        }
+        rows = []
+        for arm in ("literal", "sections", "ranked", "full-text", "fts5"):
+            rows.append({
+                "query_id": "q1", "kind": "decision", "arm": arm,
+                "observation_role": "quality", "status": "ok", "timing_query": True,
+                "elapsed_ms": 10.0, "session_ids": ["s1"],
+                "hit_groups": [[{"session_id": "s1", "message": 0}]],
+                "source_evidence": source_evidence,
+            })
+        for budget in (2048, 8192):
+            rows.append({
+                "query_id": "q1", "kind": "decision", "arm": "fts5-context",
+                "observation_role": "context", "context_budget_bytes": budget,
+                "status": "ok", "elapsed_ms": 12.0, "context_bytes": 180,
+                "session_ids": ["s1"],
+                "hit_groups": [[{"session_id": "s1", "message": 0}]],
+                "source_evidence": source_evidence,
+            })
+
+        summary = _build_summary(
+            rows, ["q1"], ["q1"], evidence, FakeOfficialScorer(),
+        )
+
+        self.assertEqual(summary["run_status"], "completed")
+        context = summary["context"]["2048"]
+        self.assertEqual(context["attempted_queries"], 1)
+        self.assertEqual(context["successful_queries"], 1)
+        self.assertAlmostEqual(context["evidence"]["mean_best_alternative_nonwhite_byte_coverage"], 0.75)
+        self.assertEqual(context["evidence"]["coverage_denominator"], 1)
+        self.assertEqual(context["median_actual_context_bytes"], 180)
 
     def test_official_or_metrics_exclude_failed_observations(self):
         evidence = {

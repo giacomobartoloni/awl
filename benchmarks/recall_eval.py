@@ -394,6 +394,8 @@ def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
 
 def _safe_output_path(dataset_root: Path, output_root: Path) -> Path:
     root = dataset_root.resolve(strict=True)
+    if output_root.is_symlink():
+        raise ValueError("output directory must not be a symlink")
     target = output_root.resolve()
     if target.exists():
         raise FileExistsError(f"output directory already exists: {target}")

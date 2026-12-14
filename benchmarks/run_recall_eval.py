@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import time
 from types import ModuleType
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from recall_eval import (
     DATASET_REVISION,
@@ -34,6 +34,7 @@ from recall_eval import (
 )
 from recall_eval_metrics import (
     FatalRunError,
+    _payload_aggregate,
     _arm_summary,
     _map_response,
     _official_stats,
@@ -644,7 +645,21 @@ def _context_observation(
 
 
 def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
-    path.write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    _write_text_atomically(path, json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
+
+
+def _write_text_atomically(path: Path, value: str) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary_path = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as destination:
+            destination.write(value)
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.replace(temporary_path, path)
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        raise
 
 
 def _relative_to_either(output: Path, prepared: Path, dataset: Path) -> None:
@@ -653,7 +668,129 @@ def _relative_to_either(output: Path, prepared: Path, dataset: Path) -> None:
             raise ValueError("output directory must be separate from dataset and prepared inputs")
 
 
+def _build_summary(
+    all_rows: list[dict[str, Any]],
+    comparison_ids: list[str],
+    qids: list[str],
+    evidence: dict[str, dict[str, Any]],
+    score_module: Any,
+) -> dict[str, Any]:
+    session_qrels = session_level_qrels(evidence)
+    _verify_official_visibility(all_rows, evidence, score_module)
+    quality_by_arm = {
+        arm: _arm_summary(all_rows, arm, comparison_ids, evidence, score_module, session_qrels)
+        for arm in ARMS
+    }
+    common_ids = [
+        query_id for query_id in comparison_ids
+        if all(any(row.get("query_id") == query_id and row.get("arm") == arm
+                   and row.get("observation_role") == "quality" and row.get("status") == "ok"
+                   for row in all_rows) for arm in ARMS)
+    ]
+    common_by_arm = {
+        arm: _arm_summary(all_rows, arm, common_ids, evidence, score_module, session_qrels)
+        for arm in ARMS
+    }
+    fts5_full = _arm_summary(all_rows, "fts5", qids, evidence, score_module, session_qrels)
+    context_summary: dict[str, Any] = {}
+    for budget in CONTEXT_BUDGETS:
+        context_rows = [row for row in all_rows if row.get("arm") == "fts5-context"
+                        and row.get("context_budget_bytes") == budget]
+        successful = [row for row in context_rows if row.get("status") == "ok"]
+        qids_for_context = [row["query_id"] for row in context_rows]
+        context_summary[str(budget)] = {
+            "attempted_queries": len(context_rows),
+            "successful_queries": len(successful),
+            "failed_query_ids": [row["query_id"] for row in context_rows if row.get("status") != "ok"],
+            "official_message_metrics": _official_stats(
+                [dict(row, observation_role="quality") for row in context_rows],
+                qids_for_context, evidence, score_module,
+            ),
+            "evidence": _payload_aggregate(context_rows),
+            "median_actual_context_bytes": statistics.median(
+                row["context_bytes"] for row in successful
+            ) if successful else None,
+            "median_elapsed_ms": statistics.median(
+                row["elapsed_ms"] for row in successful
+            ) if successful else None,
+        }
+
+    return {
+        "run_status": "completed" if all(row.get("status") == "ok" for row in all_rows) else "partial",
+        "comparison": {
+            "query_count": len(comparison_ids),
+            "common_success_query_ids": common_ids,
+            "arms": quality_by_arm,
+            "common_success_arms": common_by_arm,
+        },
+        "fts5_full_corpus": {
+            "query_count": len(qids),
+            "arm": fts5_full,
+        },
+        "context": context_summary,
+        "unsupported_arms": UNSUPPORTED_ARMS,
+        "failure_observations": [
+            {
+                "query_id": row.get("query_id"), "arm": row.get("arm"),
+                "context_budget_bytes": row.get("context_budget_bytes"),
+                "repeat_index": row.get("repeat_index"),
+                "failure_class": row.get("failure_class"),
+                "exit_status": row.get("exit_status"),
+                "elapsed_ms": row.get("elapsed_ms"),
+            }
+            for row in all_rows if row.get("status") != "ok"
+        ],
+        "interpretation": [
+            "Exploratory adapted run; not an official recall-eval submission or independent holdout.",
+            "Message-level results count source-mapped message identities only where original non-whitespace bytes were returned.",
+            "Byte coverage measures delivery overlap, not whether the fragment contains the answer.",
+            "Session qrels exclude cross-session OR alternatives; denominators are explicit.",
+            "Latency includes process startup and Git validation; no cold-cache or peak-RSS claim.",
+        ],
+    }
+
+
+class ObservationKey(NamedTuple):
+    query_id: str
+    arm: str
+    role: str
+    repeat_index: int | None
+    context_budget_bytes: int | None
+
+
+def _observation_plan(
+    qids: list[str], comparison_ids: list[str], timing_ids: set[str],
+) -> list[ObservationKey]:
+    """Return the deterministic observation schedule."""
+    rng = random.Random(RANDOM_SEED)
+    plan: list[ObservationKey] = []
+    for query_id in comparison_ids:
+        arms = list(ARMS)
+        rng.shuffle(arms)
+        plan.extend(ObservationKey(query_id, arm, "quality", 1, None) for arm in arms)
+
+    remaining = sorted(set(qids) - set(comparison_ids))
+    rng.shuffle(remaining)
+    plan.extend(ObservationKey(query_id, "fts5", "quality", 1, None) for query_id in remaining)
+
+    for repeat_index in (2, 3):
+        for query_id in sorted(timing_ids):
+            arms = list(ARMS)
+            rng.shuffle(arms)
+            plan.extend(ObservationKey(query_id, arm, "timing_repeat", repeat_index, None) for arm in arms)
+
+    plan.extend(
+        ObservationKey(query_id, "fts5-context", "context", None, budget)
+        for query_id in comparison_ids for budget in CONTEXT_BUDGETS
+    )
+    if len(plan) != len(set(plan)):
+        raise ValueError("frozen observation plan contains duplicate keys")
+    return plan
+
+
 def run_evaluation(binary_path: Path, dataset_root: Path, prepared_root: Path, output_root: Path) -> dict[str, Any]:
+    if output_root.is_symlink():
+        raise ValueError("results directory must not be a symlink")
     binary = binary_path.resolve(strict=True)
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError("--awl must name an executable file")
@@ -674,7 +811,6 @@ def run_evaluation(binary_path: Path, dataset_root: Path, prepared_root: Path, o
     evidence = prepared["evidence"]
     comparison_ids = prepared["selection"]["comparison_ids"]
     timing_ids = set(prepared["selection"]["timing_ids"])
-    sample_set = set(comparison_ids)
     session_qrels = session_level_qrels(evidence)
 
     qrels_path = output / "qrels.tsv"
@@ -881,91 +1017,22 @@ def run_evaluation(binary_path: Path, dataset_root: Path, prepared_root: Path, o
             }
             _write_manifest(output / "manifest.json", manifest)
 
-            rng = random.Random(RANDOM_SEED)
-            order_index = 0
+            observation_plan = _observation_plan(qids, comparison_ids, timing_ids)
             first_responses: dict[str, dict[str, Any]] = {}
-            for query_id in comparison_ids:
+            for order_index, observation in enumerate(observation_plan, 1):
+                query_id = observation.query_id
+                arm = observation.arm
+                role = observation.role
+                repeat_index = observation.repeat_index
+                budget = observation.context_budget_bytes
                 query = prepared["queries"][query_id]
-                arm_order = list(ARMS)
-                rng.shuffle(arm_order)
-                for arm in arm_order:
-                    order_index += 1
-                    argv = [str(binary), "search", "--json", "--limit", str(SEARCH_LIMIT)]
-                    argv.extend(f"--query={term}" for term in query["query_terms"])
-                    argv.extend(ARMS[arm])
-                    capture = invoke(argv, source, env, timeout=SEARCH_TIMEOUT_SECONDS)
-                    gold_refs = evidence[query_id]["alternatives"]
-                    row, response = _parse_search_observation(
-                        capture, query_id=query_id, kind=query["kind"], terms=query["query_terms"], arm=arm,
-                        arm_args=ARMS[arm], repeat_index=1, observation_role="quality",
-                        order_index=order_index, revision=revision, prepared=prepared,
-                        gold_refs=gold_refs, timing_query=query_id in timing_ids,
-                    )
-                    save_run(row)
-                    if row.get("failure_class") == "unexpected_revision":
-                        raise FatalRunError(f"managed revision changed during query {query_id}/{arm}")
-                    if row.get("failure_class") == "invalid_excerpt_or_path":
-                        raise FatalRunError(row.get("error", "source verification failed"))
-                    if arm == "fts5" and response is not None and row["status"] == "ok":
-                        first_responses[query_id] = response
-
-            remaining = sorted(set(qids) - sample_set)
-            rng.shuffle(remaining)
-            for query_id in remaining:
-                query = prepared["queries"][query_id]
-                order_index += 1
-                argv = [str(binary), "search", "--json", "--limit", str(SEARCH_LIMIT)]
-                argv.extend(f"--query={term}" for term in query["query_terms"])
-                argv.extend(ARMS["fts5"])
-                capture = invoke(argv, source, env, timeout=SEARCH_TIMEOUT_SECONDS)
-                row, response = _parse_search_observation(
-                    capture, query_id=query_id, kind=query["kind"], terms=query["query_terms"], arm="fts5",
-                    arm_args=ARMS["fts5"], repeat_index=1, observation_role="quality",
-                    order_index=order_index, revision=revision, prepared=prepared,
-                    gold_refs=evidence[query_id]["alternatives"], timing_query=query_id in timing_ids,
-                )
-                save_run(row)
-                if row.get("failure_class") == "unexpected_revision":
-                    raise FatalRunError(f"managed revision changed during FTS5 query {query_id}")
-                if row.get("failure_class") == "invalid_excerpt_or_path":
-                    raise FatalRunError(row.get("error", "source verification failed"))
-                if response is not None and row["status"] == "ok":
-                    first_responses[query_id] = response
-
-            for repeat_index in (2, 3):
-                for query_id in sorted(timing_ids):
-                    query = prepared["queries"][query_id]
-                    arm_order = list(ARMS)
-                    rng.shuffle(arm_order)
-                    for arm in arm_order:
-                        order_index += 1
-                        argv = [str(binary), "search", "--json", "--limit", str(SEARCH_LIMIT)]
-                        argv.extend(f"--query={term}" for term in query["query_terms"])
-                        argv.extend(ARMS[arm])
-                        capture = invoke(argv, source, env, timeout=SEARCH_TIMEOUT_SECONDS)
-                        row, response = _parse_search_observation(
-                            capture, query_id=query_id, kind=query["kind"], terms=query["query_terms"], arm=arm,
-                            arm_args=ARMS[arm], repeat_index=repeat_index,
-                            observation_role="timing_repeat", order_index=order_index,
-                            revision=revision, prepared=prepared,
-                            gold_refs=evidence[query_id]["alternatives"], timing_query=True,
-                        )
-                        save_run(row)
-                        if row.get("failure_class") == "unexpected_revision":
-                            raise FatalRunError(f"managed revision changed during timing repeat {query_id}/{arm}")
-                        if row.get("failure_class") == "invalid_excerpt_or_path":
-                            raise FatalRunError(row.get("error", "source verification failed"))
-
-            for query_id in comparison_ids:
-                query = prepared["queries"][query_id]
-                direct = first_responses.get(query_id)
-                for budget in CONTEXT_BUDGETS:
-                    order_index += 1
+                if role == "context":
+                    direct = first_responses.get(query_id)
                     if direct is None:
                         save_run({
-                            "query_id": query_id, "query_terms": query["query_terms"],
-                            "arm": "fts5-context", "context_budget_bytes": budget,
-                            "observation_role": "context", "order_index": order_index,
+                            "query_id": query_id, "kind": query["kind"], "query_terms": query["query_terms"],
+                            "arm": arm, "limit": SEARCH_LIMIT, "context_budget_bytes": budget,
+                            "observation_role": role, "order_index": order_index,
                             "status": "failed", "failure_class": "direct_fts5_unavailable",
                             "elapsed_ms": 0.0,
                         })
@@ -981,9 +1048,32 @@ def run_evaluation(binary_path: Path, dataset_root: Path, prepared_root: Path, o
                         prepared=prepared, gold_refs=evidence[query_id]["alternatives"],
                     )
                     save_run(row)
-                    if row.get("failure_class") in ("unexpected_revision", "context_reconstruction_mismatch",
-                                                      "invalid_context_excerpt", "context_reconstruction_error"):
-                        raise FatalRunError(f"context validation failed for {query_id}/{budget}: {row.get('failure_class')}")
+                    if row.get("failure_class") in (
+                        "unexpected_revision", "context_reconstruction_mismatch",
+                        "invalid_context_excerpt", "context_reconstruction_error",
+                    ):
+                        raise FatalRunError(
+                            f"context validation failed for {query_id}/{budget}: {row.get('failure_class')}"
+                        )
+                    continue
+
+                argv = [str(binary), "search", "--json", "--limit", str(SEARCH_LIMIT)]
+                argv.extend(f"--query={term}" for term in query["query_terms"])
+                argv.extend(ARMS[arm])
+                capture = invoke(argv, source, env, timeout=SEARCH_TIMEOUT_SECONDS)
+                row, response = _parse_search_observation(
+                    capture, query_id=query_id, kind=query["kind"], terms=query["query_terms"], arm=arm,
+                    arm_args=ARMS[arm], repeat_index=repeat_index, observation_role=role,
+                    order_index=order_index, revision=revision, prepared=prepared,
+                    gold_refs=evidence[query_id]["alternatives"], timing_query=query_id in timing_ids,
+                )
+                save_run(row)
+                if row.get("failure_class") == "unexpected_revision":
+                    raise FatalRunError(f"managed revision changed during query {query_id}/{arm}")
+                if row.get("failure_class") == "invalid_excerpt_or_path":
+                    raise FatalRunError(row.get("error", "source verification failed"))
+                if role == "quality" and arm == "fts5" and response is not None and row["status"] == "ok":
+                    first_responses[query_id] = response
 
             after, after_record = _json_step(
                 "awl-ls-after-search",
@@ -1002,83 +1092,22 @@ def run_evaluation(binary_path: Path, dataset_root: Path, prepared_root: Path, o
                 "search_index": _tree_bytes(source / ".git" / "awl" / "search-index-v1"),
                 "source_git": _tree_bytes(source / ".git"),
             }
+            run_log.flush()
+            step_log.flush()
+            manifest["observation_checkpoint"] = {
+                "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+                "count": len(all_rows),
+                "qrels_sha256": sha256_file(qrels_path),
+                "runs_sha256": sha256_file(output / "runs.jsonl"),
+                "run_steps_sha256": sha256_file(output / "run-steps.jsonl"),
+            }
             _write_manifest(output / "manifest.json", manifest)
 
-        _verify_official_visibility(all_rows, evidence, score_module)
-        quality_by_arm = {
-            arm: _arm_summary(all_rows, arm, comparison_ids, evidence, score_module, session_qrels)
-            for arm in ARMS
-        }
-        common_ids = [
-            query_id for query_id in comparison_ids
-            if all(any(row.get("query_id") == query_id and row.get("arm") == arm
-                       and row.get("observation_role") == "quality" and row.get("status") == "ok"
-                       for row in all_rows) for arm in ARMS)
-        ]
-        common_by_arm = {
-            arm: _arm_summary(all_rows, arm, common_ids, evidence, score_module, session_qrels)
-            for arm in ARMS
-        }
-        fts5_full = _arm_summary(all_rows, "fts5", qids, evidence, score_module, session_qrels)
-        context_summary: dict[str, Any] = {}
-        for budget in CONTEXT_BUDGETS:
-            context_rows = [row for row in all_rows if row.get("arm") == "fts5-context"
-                            and row.get("context_budget_bytes") == budget]
-            successful = [row for row in context_rows if row.get("status") == "ok"]
-            qids_for_context = [row["query_id"] for row in context_rows]
-            # Context observations are scored with the same official message-level OR evaluator.
-            context_summary[str(budget)] = {
-                "attempted_queries": len(context_rows),
-                "successful_queries": len(successful),
-                "failed_query_ids": [row["query_id"] for row in context_rows if row.get("status") != "ok"],
-                "official_message_metrics": _official_stats(
-                    [dict(row, observation_role="quality") for row in context_rows],
-                    qids_for_context, evidence, score_module,
-                ),
-                "evidence": _payload_aggregate(context_rows),
-                "median_actual_context_bytes": statistics.median(
-                    row["context_bytes"] for row in successful
-                ) if successful else None,
-                "median_elapsed_ms": statistics.median(
-                    row["elapsed_ms"] for row in successful
-                ) if successful else None,
-            }
-
-        summary = {
-            "run_status": "completed" if all(row.get("status") == "ok" for row in all_rows) else "partial",
-            "comparison": {
-                "query_count": len(comparison_ids),
-                "common_success_query_ids": common_ids,
-                "arms": quality_by_arm,
-                "common_success_arms": common_by_arm,
-            },
-            "fts5_full_corpus": {
-                "query_count": len(qids),
-                "arm": fts5_full,
-            },
-            "context": context_summary,
-            "unsupported_arms": UNSUPPORTED_ARMS,
-            "failure_observations": [
-                {
-                    "query_id": row.get("query_id"), "arm": row.get("arm"),
-                    "context_budget_bytes": row.get("context_budget_bytes"),
-                    "repeat_index": row.get("repeat_index"),
-                    "failure_class": row.get("failure_class"),
-                    "exit_status": row.get("exit_status"),
-                    "elapsed_ms": row.get("elapsed_ms"),
-                }
-                for row in all_rows if row.get("status") != "ok"
-            ],
-            "interpretation": [
-                "Exploratory adapted run; not an official recall-eval submission or independent holdout.",
-                "Message-level results count source-mapped message identities only where original non-whitespace bytes were returned.",
-                "Byte coverage measures delivery overlap, not whether the fragment contains the answer.",
-                "Session qrels exclude cross-session OR alternatives; denominators are explicit.",
-                "Latency includes process startup and Git validation; no cold-cache or peak-RSS claim.",
-            ],
-        }
+        summary = _build_summary(all_rows, comparison_ids, qids, evidence, score_module)
         summary_path = output / "summary.json"
-        summary_path.write_text(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        _write_text_atomically(
+            summary_path, json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        )
         run_log.flush()
         step_log.flush()
         manifest["run_status"] = summary["run_status"]
@@ -1113,7 +1142,6 @@ def main() -> None:
     args = parser.parse_args()
     summary = run_evaluation(args.awl, args.dataset_root, args.prepared, args.out)
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2))
-
 
 if __name__ == "__main__":
     main()
