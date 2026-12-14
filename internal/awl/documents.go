@@ -52,9 +52,14 @@ type documentBlob struct {
 }
 
 // listDocumentBlobs shares the managed-document scope between listing and search.
-func listDocumentBlobs(ctx context.Context, p project, revision, prefix string) ([]documentBlob, error) {
+func listDocumentBlobs(ctx context.Context, p project, revision, prefix string, paths ...string) ([]documentBlob, error) {
+	args := []string{"--literal-pathspecs", "ls-tree", "-r", "-z", revision}
+	if len(paths) > 0 {
+		args = append(args, "--")
+		args = append(args, paths...)
+	}
 	blobs := []documentBlob{}
-	err := readGitStream(ctx, p.GitDir, []string{"ls-tree", "-r", "-z", revision}, func(_ io.Writer, out *bufio.Reader) error {
+	err := readGitStream(ctx, p.GitDir, args, func(_ io.Writer, out *bufio.Reader) error {
 		for {
 			record, err := out.ReadSlice(0)
 			if err == io.EOF && len(record) == 0 {

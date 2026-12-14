@@ -171,10 +171,30 @@ func readIndexCheckpoint(ctx context.Context, tx *sql.Tx, status *indexStatus) e
 		return err
 	}
 	status.Status = "stale"
-	if status.Indexed == status.Fingerprint {
+	return nil
+}
+
+// An unchanged immutable commit already identifies the same document tree.
+// A changed commit may be audit-only, so compare the document fingerprint.
+// A nil blob list means the fast path did not enumerate the tree.
+func readIndexSnapshot(ctx context.Context, tx *sql.Tx, p project, revision string) (indexStatus, []documentBlob, error) {
+	status := indexStatus{Status: "missing", Project: p.Slug, Revision: revision}
+	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
+		return status, nil, err
+	}
+	if status.Status != "missing" && status.BuiltAt == revision && status.Indexed != "" {
+		status.Status, status.Fingerprint = "current", status.Indexed
+		return status, nil, nil
+	}
+	blobs, err := listDocumentBlobs(ctx, p, revision, "")
+	if err != nil {
+		return status, nil, err
+	}
+	status.Fingerprint = documentFingerprint(blobs)
+	if status.Status != "missing" && status.Indexed == status.Fingerprint {
 		status.Status = "current"
 	}
-	return nil
+	return status, blobs, nil
 }
 
 func captureIndexSnapshot(ctx context.Context, p project) (indexStatus, []documentBlob, error) {
@@ -196,13 +216,15 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	status, blobs, err := captureIndexSnapshot(ctx, p)
+	revision, err := headCommit(p)
 	if err != nil {
-		return status, err
+		return indexStatus{}, err
 	}
+	status := indexStatus{Project: p.Slug, Revision: revision}
 	db, err := openSearchIndex(p, refresh)
 	if os.IsNotExist(err) && !refresh {
-		return status, nil
+		status, _, err := captureIndexSnapshot(ctx, p)
+		return status, err
 	}
 	if err != nil {
 		return status, err
@@ -213,7 +235,8 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 		return status, err
 	}
 	defer tx.Rollback()
-	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
+	status, _, err = readIndexSnapshot(ctx, tx, p, revision)
+	if err != nil {
 		return status, err
 	}
 	if !refresh || status.Status == "current" && !rebuild && !status.GraphTruncated {
@@ -228,7 +251,8 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	if statusNow.Fingerprint != status.Fingerprint {
 		return status, fail("INDEX_STALE", "managed documents changed during refresh; retry")
 	}
-	status.Revision, blobs = statusNow.Revision, currentBlobs
+	status.Revision = statusNow.Revision
+	blobs := currentBlobs
 	if status.Status == "missing" {
 		for _, stmt := range []string{
 			ftsSchema, indexStateSchema, indexLinksSchema,

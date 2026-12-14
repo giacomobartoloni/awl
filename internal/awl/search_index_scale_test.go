@@ -86,12 +86,44 @@ func TestIndexBatchBeyondLegacyByteBudget(t *testing.T) {
 	count := 0
 	err := scanIndexBlobs(ctx, p, blobs, func(_ string, raw string) error {
 		if raw != body {
-			t.Fatal("batch reader changed source bytes")
+			return fmt.Errorf("batch reader changed source bytes")
 		}
 		count++
 		return nil
 	})
 	if err != nil || count != len(blobs) {
 		t.Fatalf("batch stopped at legacy byte limit: %d %v", count, err)
+	}
+}
+
+func TestIndexSnapshotFastPath(t *testing.T) {
+	p, oid := scaleFixture(t, "# Archive\nbody\n", 2)
+	built, err := inspectSearchIndex(p, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	db, err := openSearchIndex(p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	status, blobs, err := readIndexSnapshot(ctx, tx, p, built.Revision)
+	if err != nil || status.Status != "current" || status.Fingerprint != built.Fingerprint || blobs != nil {
+		t.Fatalf("unchanged snapshot enumerated tree: %+v %v %v", status, blobs, err)
+	}
+	selected, err := candidateBlobs(ctx, p, built.Revision, "", []ftsCandidate{{path: "doc-000001.md", oid: oid}})
+	if err != nil || len(selected) != 1 || selected[0].path != "doc-000001.md" || selected[0].oid != oid {
+		t.Fatalf("candidate path lookup: %+v %v", selected, err)
+	}
+	// A wildcard in a cache path is literal, not a way to select other blobs.
+	selected, err = candidateBlobs(ctx, p, built.Revision, "", []ftsCandidate{{path: "doc-*.md"}})
+	if err != nil || len(selected) != 0 {
+		t.Fatalf("candidate pathspec expanded: %+v %v", selected, err)
 	}
 }

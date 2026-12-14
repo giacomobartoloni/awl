@@ -202,7 +202,7 @@ func ftsPassage(path, body string, first, last int, headings []searchHeading, te
 func persistentFTSSearch(p project, prefix string, queries []string, terms []*regexp.Regexp, limit int, related bool) (searchResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
 	defer cancel()
-	status, blobs, err := captureIndexSnapshot(ctx, p)
+	revision, err := headCommit(p)
 	if err != nil {
 		return searchResponse{}, err
 	}
@@ -219,7 +219,8 @@ func persistentFTSSearch(p project, prefix string, queries []string, terms []*re
 		return searchResponse{}, err
 	}
 	defer tx.Rollback()
-	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
+	status, blobs, err := readIndexSnapshot(ctx, tx, p, revision)
+	if err != nil {
 		return searchResponse{}, err
 	}
 	switch status.Status {
@@ -227,6 +228,14 @@ func persistentFTSSearch(p project, prefix string, queries []string, terms []*re
 		return searchResponse{}, fail("INDEX_MISSING", "run awl index --refresh before FTS5 search")
 	case "stale":
 		return searchResponse{}, fail("INDEX_STALE", "run awl index --refresh before FTS5 search")
+	}
+	// Link resolution still needs the full project identity set. Ordinary
+	// indexed queries only need the retained candidate paths.
+	if blobs == nil && related {
+		blobs, err = listDocumentBlobs(ctx, p, revision, "")
+		if err != nil {
+			return searchResponse{}, err
+		}
 	}
 	response, err := ftsResponse(ctx, tx, p, status.Revision, prefix, blobs, queries, terms, limit)
 	if err != nil {
@@ -246,6 +255,12 @@ func ftsResponse(ctx context.Context, tx *sql.Tx, p project, revision, prefix st
 	if err != nil {
 		return searchResponse{}, err
 	}
+	if blobs == nil {
+		blobs, err = candidateBlobs(ctx, p, revision, prefix, candidates)
+		if err != nil {
+			return searchResponse{}, err
+		}
+	}
 	scoped := make([]documentBlob, 0, len(blobs))
 	for _, blob := range blobs {
 		if prefix == "" || strings.HasPrefix(blob.path, prefix+"/") {
@@ -261,4 +276,30 @@ func ftsResponse(ctx context.Context, tx *sql.Tx, p project, revision, prefix st
 		RankingMode: "sqlite-fts5", MatchingSections: &count, MatchingLinesUnavailable: true,
 		Truncated: count > len(hits), Matches: hits,
 	}, nil
+}
+
+// Pathspecs are literal, never expressions supplied by an index row. Keep
+// argv modest on Windows; unusually long path lists use the existing full
+// enumeration instead. In both paths hydrateFTS verifies the exact OIDs.
+func candidateBlobs(ctx context.Context, p project, revision, prefix string, candidates []ftsCandidate) ([]documentBlob, error) {
+	paths := make([]string, 0, len(candidates))
+	seen := map[string]bool{}
+	pathBytes := 0
+	for _, hit := range candidates {
+		if _, err := safePath(hit.path); err != nil || prefix != "" && !strings.HasPrefix(hit.path, prefix+"/") {
+			return nil, fail("INDEX_INVALID", "indexed document is outside the managed scope")
+		}
+		if !seen[hit.path] {
+			seen[hit.path] = true
+			paths = append(paths, hit.path)
+			pathBytes += len(hit.path) + 1
+		}
+	}
+	if len(paths) == 0 {
+		return []documentBlob{}, nil
+	}
+	if pathBytes > 8192 {
+		return listDocumentBlobs(ctx, p, revision, prefix)
+	}
+	return listDocumentBlobs(ctx, p, revision, prefix, paths...)
 }
