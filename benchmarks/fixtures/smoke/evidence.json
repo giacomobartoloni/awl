@@ -1,0 +1,47 @@
+{
+  "identifier": [
+    {
+      "path": "Specs/limits.md",
+      "line": 3
+    }
+  ],
+  "unicode": [
+    {
+      "path": "Specs/limits.md",
+      "line": 2
+    }
+  ],
+  "technical": [
+    {
+      "path": "Activities/check.md",
+      "line": 2
+    }
+  ],
+  "relation": [
+    {
+      "path": "Specs/sync.md",
+      "line": 2
+    },
+    {
+      "path": "Specs/recovery.md",
+      "line": 2
+    }
+  ],
+  "current": [
+    {
+      "path": "Activities/final.md",
+      "line": 2
+    }
+  ],
+  "phrase": [
+    {
+      "path": "Notes/preview.md",
+      "line": 2
+    },
+    {
+      "path": "Notes/preview.md",
+      "line": 3
+    }
+  ],
+  "absent": []
+}

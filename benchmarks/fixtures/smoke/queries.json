@@ -1,0 +1,44 @@
+[
+  {
+    "id": "identifier",
+    "terms": [
+      "FR-04"
+    ]
+  },
+  {
+    "id": "unicode",
+    "terms": [
+      "café"
+    ]
+  },
+  {
+    "id": "technical",
+    "terms": [
+      "GIT_OUTPUT_LIMIT"
+    ]
+  },
+  {
+    "id": "relation",
+    "terms": [
+      "compare-and-swap"
+    ]
+  },
+  {
+    "id": "current",
+    "terms": [
+      "divergence"
+    ]
+  },
+  {
+    "id": "phrase",
+    "terms": [
+      "span multiple"
+    ]
+  },
+  {
+    "id": "absent",
+    "terms": [
+      "zxq-never-recorded-719"
+    ]
+  }
+]
