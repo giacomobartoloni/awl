@@ -1,7 +1,9 @@
 # recall-eval `funes-memory` protocol
 
-**Protocol ID:** `funes-memory-awl-v1`  
-**Status:** frozen before any AWL retrieval run on the public corpus  
+**Protocol ID:** `funes-memory-awl-v1`
+
+**Status:** frozen before any AWL retrieval run on the public corpus
+
 **Dataset revision:** `dde312766314aa0e9b52a0066cad8b7bb8a21533`
 
 This is a developer experiment. It is not an official recall-eval submission, an independent holdout, a product quality gate, or evidence that one retrieval architecture is generally superior.

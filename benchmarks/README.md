@@ -1,8 +1,8 @@
-# AWL retrieval evaluation — synthetic smoke
+# AWL retrieval evaluation
 
-Experimental developer tooling, not a public AWL command, production quality gate, or benchmark leaderboard. This first increment exercises the actual binary and verifies the evaluation plumbing. It does not choose a search engine. See [ir-measures](https://ir-measur.es/en/latest/getting-started.html) for standard IR metrics.
+Experimental developer tooling, not a public AWL command, production quality gate, or benchmark leaderboard. It exercises the actual binary against synthetic fixtures and pinned public data. It does not choose a search engine. See [ir-measures](https://ir-measur.es/en/latest/getting-started.html) for standard IR metrics.
 
-## Run
+## Synthetic smoke
 
 From the repository root with Go 1.25, Git and Python 3.11+:
 
@@ -70,7 +70,7 @@ mise x go@1.25.0 uv@0.13.15 -- uv run --no-project --python 3.13 \
   --awl /tmp/awl-recall-eval \
   --dataset-root data/recall-eval \
   --prepared data/recall-eval-prepared-v1 \
-  --out results/funes-memory-v1
+  --out results/funes-memory-v1-clean
 ```
 
 `requirements-public.lock` pins the existing `ir-measures` dependency and PyArrow plus their transitive dependencies with hashes. The preparation uses PyArrow's Parquet reader only; it does not install Hugging Face Datasets or make network requests. To regenerate the lock after an intentional dependency change, edit `requirements-public.in` and compile it for Python 3.13 with hashes.
@@ -86,3 +86,5 @@ The official `score.rank` function is reused from the hash-verified scorer, scor
 The protocol is frozen in [`recall-eval-protocol.md`](recall-eval-protocol.md) before any public-corpus retrieval. It compares five supported arms on a deterministic, stratified 30-question subset; FTS5 also runs once over all 240 questions. Six fixed questions receive three timing observations per arm, and two context budgets (2,048 and 8,192 bytes) run on the comparison subset. `fts5-related` is reported as not applicable because this corpus contains no AWL relations; the adapter does not invent links. Failures remain explicit and are excluded from successful-query metric denominators. A failed index/count/source/revision invariant stops the run before retrieval.
 
 `manifest.json`, `qrels.tsv`, `runs.jsonl`, `run-steps.jsonl`, and `summary.json` record provenance, environment, commands, revisions, timings, raw responses, metrics, and failures. Raw observations may contain transcript excerpts, so keep `benchmarks/results/` local and ignored. Share only aggregate summaries that do not reproduce source text. The run measures end-to-end CLI latency, including process startup and Git validation; it does not claim cold-cache latency, peak RSS, or token counts. Conversation history, Markdown adaptation, the 16-term query cap, message-level gold without reliable byte spans, upstream benchmark tuning, correlated questions, incomplete relevance judgments, different returned payloads, and runtime variability limit interpretation. These results guide later experiments; they do not justify product changes by themselves.
+
+The aggregate report with the frozen protocol, final clean-run results, misses, runtime costs, and limitations is in [reports/recall-eval-funes-memory-v1.md](reports/recall-eval-funes-memory-v1.md). The runner does not resume a failed run; use a new `--out` directory for a fresh execution. Raw observations may contain transcript excerpts, so keep `benchmarks/results/` local and ignored.
