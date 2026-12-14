@@ -67,7 +67,7 @@ func TestCLIContractFTS5IndexLifecycle(t *testing.T) {
 func TestDocumentFingerprintIgnoresCommitIdentity(t *testing.T) {
 	a := []documentBlob{{path: "a.md", oid: "one"}, {path: "b.md", oid: "two"}}
 	b := []documentBlob{{path: "a.md", oid: "one"}, {path: "b.md", oid: "three"}}
-	if documentFingerprint(a) == documentFingerprint(b) || documentFingerprint(a) != documentFingerprint(a) {
+	if documentFingerprint(a) == documentFingerprint(b) || documentFingerprint(a) != hash([]byte("a.md\x00one\x00b.md\x00two\x00")) {
 		t.Fatal("document fingerprint does not track content identity")
 	}
 }

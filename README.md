@@ -303,4 +303,4 @@ awl search --query "fast-forward" --fts5 --json
 awl search --query divergence --fts5 --related --context-bytes 8000 --json
 ```
 
-FTS5 performs token/phrase search and native BM25 ranking over Goldmark sections. Ordinary literal search is unchanged; missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md) and command reference for limits and recovery.
+FTS5 performs token/phrase search and native BM25 ranking over Goldmark sections. Ordinary literal search is unchanged; missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md), [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md) and command reference for limits and recovery.

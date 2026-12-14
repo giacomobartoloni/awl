@@ -44,8 +44,10 @@ func readGitStream(ctx context.Context, dir string, args []string, consume func(
 		readErr = closeErr
 	}
 	if readErr == nil {
-		if _, err := reader.ReadByte(); err != io.EOF {
+		if _, err := reader.ReadByte(); err == nil {
 			readErr = fail("MANAGED_REPO_CORRUPT", "unexpected trailing Git stream output")
+		} else if err != io.EOF {
+			readErr = err
 		}
 	}
 	if readErr != nil {
