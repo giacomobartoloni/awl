@@ -1,0 +1,9 @@
+# Separate indexed retrieval capacity from interactive budgets
+
+Status: proposed implementation based on draft PR #33. The owner authorized scalability changes after the limits review; no production capacity guarantee or benchmark result.
+
+Use Git's documented cat-file --batch protocol for a refresh, one request and one complete response at a time. Validate full OID, returned object type/size, exact byte count and separator before passing original UTF-8 bytes to Goldmark. Bound the header and individual blob before allocating. Reap subprocesses on errors, preserve bounded stderr and local-only Git environment. Stream NUL-delimited ls-tree records rather than collecting the entire subprocess output; retain the sorted document identity list for current fingerprint and link resolution. Memory still grows with identity metadata and SQLite internals, not a fully constant-memory implementation.
+
+Remove the document count, cumulative source bytes and section count caps from index construction. Preserve old sequential scan limits and selected evidence read limits. Keep the 4 MiB AST input cap and atomic refresh failure on oversized sources. The refresh operation gets a separate provisional ten-minute deadline; status and queries retain the existing interactive deadline. No background job, parallel reader, new library or configuration matrix. No change to source integrity, fingerprint semantics, index format or retrieval contract. Full rebuild and complete metadata enumeration remain; optimize after measurements rather than introducing a new manifest or incremental dependency graph.
+
+Verification: existing original-source and rollback contracts, batch protocol regression cases, actual Git and SQLite scale fixtures. Benchmark larger corpus, RSS, DB size and refresh/warm CLI latency before making performance claims.

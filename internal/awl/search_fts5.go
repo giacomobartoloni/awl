@@ -10,8 +10,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxIndexedSections = 65536
-
 const ftsSchema = `
 CREATE VIRTUAL TABLE sections_fts USING fts5(
 	heading, path, body,
@@ -70,7 +68,7 @@ func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlo
 	}
 	defer insert.Close()
 	count := 0
-	err = scanSearchBlobs(ctx, p, blobs, func(path, body string) error {
+	err = scanIndexBlobs(ctx, p, blobs, func(path, body string) error {
 		md, err := parseSearchMarkdown(ctx, body)
 		if err != nil {
 			return err
@@ -79,9 +77,6 @@ func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlo
 			return err
 		}
 		return walkMarkdownSections(ctx, body, md, func(start, end, first, last int, headings []searchHeading) error {
-			if count >= maxIndexedSections {
-				return fail("SEARCH_LIMIT", "too many structural sections for the FTS5 index")
-			}
 			var titles []string
 			for _, heading := range headings {
 				titles = append(titles, heading.Title)

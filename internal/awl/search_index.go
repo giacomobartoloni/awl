@@ -2,17 +2,21 @@ package awl
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
-	searchIndexAppID   = 0x41574c49
-	searchIndexVersion = 1
+	searchIndexAppID    = 0x41574c49
+	searchIndexVersion  = 1
+	indexRefreshTimeout = 10 * time.Minute
 )
 
 const indexStateSchema = `
@@ -42,14 +46,14 @@ type indexStatus struct {
 // Hash the ordered managed Markdown path/blob pairs, not the entire Git
 // tree. Audit-only commits and non-document entries do not invalidate it.
 func documentFingerprint(blobs []documentBlob) string {
-	var b strings.Builder
+	digest := sha256.New()
 	for _, blob := range blobs {
-		b.WriteString(blob.path)
-		b.WriteByte(0)
-		b.WriteString(blob.oid)
-		b.WriteByte(0)
+		_, _ = digest.Write([]byte(blob.path))
+		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write([]byte(blob.oid))
+		_, _ = digest.Write([]byte{0})
 	}
-	return hash([]byte(b.String()))
+	return hex.EncodeToString(digest.Sum(nil))
 }
 
 // The cache belongs to the source repository's canonical local binding.
@@ -182,14 +186,15 @@ func captureIndexSnapshot(ctx context.Context, p project) (indexStatus, []docume
 	if err != nil {
 		return indexStatus{}, nil, err
 	}
-	if len(blobs) > maxSearchDocuments {
-		return indexStatus{}, nil, fail("SEARCH_LIMIT", "too many documents for the project index")
-	}
 	return indexStatus{Status: "missing", Project: p.Slug, Revision: revision, Fingerprint: documentFingerprint(blobs)}, blobs, nil
 }
 
 func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
+	timeout := localGitTimeout
+	if refresh {
+		timeout = indexRefreshTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	status, blobs, err := captureIndexSnapshot(ctx, p)
 	if err != nil {
