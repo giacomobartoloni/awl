@@ -37,3 +37,20 @@ func TestCLIContractFTS5IndexedGraphAndContext(t *testing.T) {
 		t.Fatalf("renamed target retained a stale relation: %+v", got.Related)
 	}
 }
+
+func TestCLIContractFTS5IndexesLateLinks(t *testing.T) {
+	c := fixture(t)
+	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	body := "# needle\n" + strings.Repeat("[repeat](first.md)\n", maxGraphEdges+1) + "[late](last.md)\n"
+	c.mustCall(t, []byte(body), "create", "Notes/source.md", "--json")
+	c.mustCall(t, []byte("first evidence"), "create", "Notes/first.md", "--json")
+	c.mustCall(t, []byte("late evidence"), "create", "Notes/last.md", "--json")
+	status := mustIndexCLI(t, c, "--refresh")
+	if status.Status != "current" || status.GraphTruncated {
+		t.Fatalf("persistent graph truncated: %+v", status)
+	}
+	got := mustSearchCLI(t, c, "--query", "needle", "--fts5", "--related")
+	if got.Related == nil || got.Related.Truncated || len(got.Related.Items) != 2 || got.Related.Items[1].Path != "Notes/last.md" {
+		t.Fatalf("late link missing or unverified: %+v", got.Related)
+	}
+}

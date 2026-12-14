@@ -67,7 +67,16 @@ func (g *searchGraph) add(ctx context.Context, source, body string) error {
 }
 
 func (g *searchGraph) addMarkdown(ctx context.Context, source, body string, md searchMarkdown) error {
-	if len(g.edges) >= maxGraphEdges {
+	return g.walkMarkdownEdges(ctx, source, body, md, true, func(edge searchEdge) error {
+		g.edges = append(g.edges, edge)
+		return nil
+	})
+}
+
+// Keep the legacy in-memory graph bounded. A persistent index consumes edges
+// immediately and has no corpus-wide edge or per-document candidate cap.
+func (g *searchGraph) walkMarkdownEdges(ctx context.Context, source, body string, md searchMarkdown, bounded bool, emit func(searchEdge) error) error {
+	if bounded && len(g.edges) >= maxGraphEdges {
 		g.truncated = true
 		return nil
 	}
@@ -95,7 +104,7 @@ func (g *searchGraph) addMarkdown(ctx context.Context, source, body string, md s
 		default:
 			return ast.WalkContinue, nil
 		}
-		if seen == maxGraphLinksPerDoc || len(g.edges) == maxGraphEdges {
+		if bounded && (seen == maxGraphLinksPerDoc || len(g.edges) == maxGraphEdges) {
 			g.truncated = true
 			return ast.WalkStop, nil
 		}
@@ -113,7 +122,9 @@ func (g *searchGraph) addMarkdown(ctx context.Context, source, body string, md s
 		if source != resolved {
 			offset := md.offset + pos
 			start, line := positions.at(offset)
-			g.edges = append(g.edges, searchEdge{from: source, to: resolved, line: line, startByte: offset - start + 1})
+			if err := emit(searchEdge{from: source, to: resolved, line: line, startByte: offset - start + 1}); err != nil {
+				return ast.WalkStop, err
+			}
 		}
 		return ast.WalkSkipChildren, nil
 	})
@@ -199,7 +210,10 @@ func (g *searchGraph) selectRelated(hits []searchMatch) *searchRelated {
 }
 
 func (g *searchGraph) expand(ctx context.Context, p project, hits []searchMatch) (*searchRelated, error) {
-	result := g.selectRelated(hits)
+	return g.fillRelated(ctx, p, g.selectRelated(hits))
+}
+
+func (g *searchGraph) fillRelated(ctx context.Context, p project, result *searchRelated) (*searchRelated, error) {
 	blobs := make([]documentBlob, 0, len(result.Items))
 	for _, item := range result.Items {
 		blobs = append(blobs, g.blobs[item.Path])

@@ -216,7 +216,7 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
 		return status, err
 	}
-	if !refresh || status.Status == "current" && !rebuild {
+	if !refresh || status.Status == "current" && !rebuild && !status.GraphTruncated {
 		return status, nil
 	}
 	// Recheck the snapshot after acquiring the writer lock. An older
@@ -248,9 +248,6 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	graph := newSearchGraph(blobs)
 	count, err := populateFTS(ctx, tx, p, blobs, graph)
 	if err != nil {
-		return status, err
-	}
-	if err := writeIndexedLinks(ctx, tx, graph); err != nil {
 		return status, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO sections_fts(sections_fts) VALUES('integrity-check')"); err != nil {

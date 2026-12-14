@@ -67,13 +67,21 @@ func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlo
 		return 0, err
 	}
 	defer insert.Close()
+	linkInsert, err := tx.PrepareContext(ctx, "INSERT INTO links(source_path,source_line,source_byte,target_path) VALUES(?,?,?,?)")
+	if err != nil {
+		return 0, err
+	}
+	defer linkInsert.Close()
 	count := 0
 	err = scanIndexBlobs(ctx, p, blobs, func(path, body string) error {
 		md, err := parseSearchMarkdown(ctx, body)
 		if err != nil {
 			return err
 		}
-		if err := graph.addMarkdown(ctx, path, body, md); err != nil {
+		if err := graph.walkMarkdownEdges(ctx, path, body, md, false, func(edge searchEdge) error {
+			_, err := linkInsert.ExecContext(ctx, edge.from, edge.line, edge.startByte, edge.to)
+			return err
+		}); err != nil {
 			return err
 		}
 		return walkMarkdownSections(ctx, body, md, func(start, end, first, last int, headings []searchHeading) error {
