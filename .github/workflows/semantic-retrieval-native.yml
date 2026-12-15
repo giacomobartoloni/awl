@@ -1,0 +1,128 @@
+name: Native semantic retrieval
+
+on:
+  pull_request:
+    paths:
+      - '.goreleaser.yaml'
+      - '.github/workflows/semantic-retrieval-native.yml'
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/awl/**'
+      - 'internal/awl/**'
+      - 'README.md'
+      - 'docs/design/2026-12-15-semantic-retrieval-integration.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-cli:
+    name: Semantic CLI (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux/amd64
+            goos: linux
+            goarch: amd64
+            slug: linux-amd64
+          - os: ubuntu-24.04-arm
+            platform: linux/arm64
+            goos: linux
+            goarch: arm64
+            slug: linux-arm64
+          - os: windows-latest
+            platform: windows/amd64
+            goos: windows
+            goarch: amd64
+            slug: windows-amd64
+          - os: macos-15-intel
+            platform: darwin/amd64
+            goos: darwin
+            goarch: amd64
+            slug: darwin-amd64
+          - os: macos-15
+            platform: darwin/arm64
+            goos: darwin
+            goarch: arm64
+            slug: darwin-arm64
+    env:
+      MODEL_DIR: semantic-model
+      BIN_DIR: semantic-bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Resolve pinned Go modules
+        run: go mod download
+      - name: Provision pinned public Granite snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/d0638e6c9b1f30388df3fd3187951b547c422883"
+          files=(
+            1_Pooling/config.json
+            LICENSE
+            config.json
+            config_sentence_transformers.json
+            modules.json
+            onnx/model.onnx
+            sentence_bert_config.json
+            special_tokens_map.json
+            tokenizer.json
+            tokenizer_config.json
+          )
+          for path in "${files[@]}"; do
+            dest="$MODEL_DIR/$path"
+            mkdir -p "$(dirname "$dest")"
+            curl --fail --location --silent --show-error \
+              --connect-timeout 20 --max-time 900 --retry 3 --retry-delay 5 \
+              --max-filesize 400000000 \
+              --output "$dest" "$base_url/$path"
+          done
+      - name: Build release configuration and verify metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$BIN_DIR"
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          binary="$BIN_DIR/awl$ext"
+          env CGO_ENABLED=0 GOEXPERIMENT=simd \
+            go build -trimpath -ldflags '-s -w' -o "$binary" ./cmd/awl
+          metadata="$BIN_DIR/build-metadata.txt"
+          go version -m "$binary" > "$metadata"
+          grep -q $'build\tCGO_ENABLED=0' "$metadata"
+          grep -q $'build\tGOEXPERIMENT=simd' "$metadata"
+          grep -q $'build\tGOOS='"${{ matrix.goos }}" "$metadata"
+          grep -q $'build\tGOARCH='"${{ matrix.goarch }}" "$metadata"
+      - name: Run semantic, hybrid, phrase, and lexical CLI regressions offline
+        shell: bash
+        env:
+          AWL_TEST_SEMANTIC_MODEL_DIR: ../../semantic-model
+          AWL_TEST_SEMANTIC_CLI_BINARY: ../../semantic-bin/awl${{ runner.os == 'Windows' && '.exe' || '' }}
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+          HF_DATASETS_OFFLINE: '1'
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+          http_proxy: 'http://127.0.0.1:9'
+          https_proxy: 'http://127.0.0.1:9'
+          HTTP_PROXY: 'http://127.0.0.1:9'
+          HTTPS_PROXY: 'http://127.0.0.1:9'
+          NO_PROXY: ''
+          CGO_ENABLED: '0'
+          GOEXPERIMENT: simd
+        run: go test -count=1 -run '^(TestCLIContractLexicalSearchNeedsNoModelProvisioning|TestSemanticHybridCLIWithProvisionedModel)$' ./internal/awl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semantic-retrieval-native-${{ matrix.slug }}
+          path: semantic-bin/
+          if-no-files-found: warn

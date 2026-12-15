@@ -32,6 +32,8 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/eliben/go-sentencepiece v0.7.0 h1:QpP9HpLXF7/TAZoskolXm7heEWkh9vpHVUgGR1AbY3o=
 github.com/eliben/go-sentencepiece v0.7.0/go.mod h1:nNYk4aMzgBoI6QFp4LUG8Eu1uO9fHD9L5ZEre93o9+c=
+github.com/giacomobartoloni/go-huggingface v0.0.0-20261215183117-881c3b7e2afe h1:C9yYR8Ymtv3qIUjlWiSkN/YprxA/oj9Gv7HCfbF/4Zk=
+github.com/giacomobartoloni/go-huggingface v0.0.0-20261215183117-881c3b7e2afe/go.mod h1:nYhQsCVvWrXuRltRmYlZV0I34lzhp2fiJlG4lTq9I4A=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
 github.com/gofrs/flock v0.13.2 h1:9o62TArG4T0f8L46kSf8sLtNUGvJEfiCK9md7/ilko0=
@@ -48,8 +50,6 @@ github.com/gomlx/exceptions v0.0.3 h1:HKnTgEjj4jlmhr8zVFkTP9qmV1ey7ypYYosQ8GzXWu
 github.com/gomlx/exceptions v0.0.3/go.mod h1:uHL0TQwJ0xaV2/snJOJV6hSE4yRmhhfymuYgNredGxU=
 github.com/gomlx/go-darwinml v0.1.19 h1:bwIFIccl8T6upytM/giC1J96IXRpbpKzF8yzK9hAmuw=
 github.com/gomlx/go-darwinml v0.1.19/go.mod h1:PxDg+1vQGSa3p0T3JLHoUmjxOytQM35ei8FNkCbGvNg=
-github.com/gomlx/go-huggingface v0.4.49 h1:r9TpS/wIMJmx/mSPu54yspfCV0kdhj5PX/aq7B1WyKY=
-github.com/gomlx/go-huggingface v0.4.49/go.mod h1:nYhQsCVvWrXuRltRmYlZV0I34lzhp2fiJlG4lTq9I4A=
 github.com/gomlx/go-xla v0.4.41 h1:OHGaA7RXP3OiFgRwAcWtQY5LDUMZgtjIwxgyciYGHqc=
 github.com/gomlx/go-xla v0.4.41/go.mod h1:3sjiITmp+vM1re27vs2NjjBWrDHidtMCJpWLDNuKwZY=
 github.com/gomlx/gomlx v0.28.48 h1:NKfHcCLF3auCeYcKTQVVsfvEJPlYVH7tHQ476u8Q39g=

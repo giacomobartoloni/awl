@@ -51,7 +51,7 @@ type searchResponse struct {
 // regular expression language. Equivalent terms count only once.
 func compileSearchTerms(queries []string) ([]*regexp.Regexp, error) {
 	if len(queries) == 0 || len(queries) > maxSearchQueries {
-		return nil, fail("USAGE", "search requires 1-16 query terms")
+		return nil, fail("USAGE", "search requires 1-16 query values")
 	}
 	terms := make([]*regexp.Regexp, 0, len(queries))
 	unique := make([]string, 0, len(queries))

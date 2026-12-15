@@ -24,6 +24,7 @@ import (
 const (
 	graniteModelID       = "ibm-granite/granite-embedding-97m-multilingual-r2"
 	graniteModelRevision = "d0638e6c9b1f30388df3fd3187951b547c422883"
+	graniteTokenizerID   = "github.com/gomlx/go-huggingface:sha256:35d83797c05b91864acedebd9f1ac11c03a661fa25ee02b9e3e6d8639030c087"
 	graniteOutputName    = "last_hidden_state"
 	graniteEmbeddingSize = 384
 	graniteMaximumTokens = 32768
@@ -273,14 +274,15 @@ func graniteCLSEmbeddings(raw *pipelines.RawFeatureOutput) ([][]float32, error) 
 
 func graniteSemanticProfile(manifestHash string) semanticProfile {
 	return semanticProfile{
-		Model:          graniteModelID,
-		Revision:       graniteModelRevision,
-		ArtifactDigest: "sha256:" + manifestHash,
-		Preprocessing:  "raw-markdown-utf8-v1",
-		Dimension:      graniteEmbeddingSize,
-		Encoding:       "float32-le",
-		Pooling:        "cls-token-l2",
-		Normalized:     true,
-		Metric:         "cosine",
+		Model:                   graniteModelID,
+		Revision:                graniteModelRevision,
+		ArtifactDigest:          "sha256:" + manifestHash,
+		TokenizerImplementation: graniteTokenizerID,
+		Preprocessing:           "raw-markdown-utf8-v1",
+		Dimension:               graniteEmbeddingSize,
+		Encoding:                "float32-le",
+		Pooling:                 "cls-token-l2",
+		Normalized:              true,
+		Metric:                  "cosine",
 	}
 }

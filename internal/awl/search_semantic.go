@@ -58,6 +58,22 @@ CREATE INDEX semantic_passages_profile_path ON semantic_passages(profile_id,path
 // semanticProfile names every input that can change vector meaning. Its hash
 // is persisted with the checkpoint and must match for both indexing and query.
 type semanticProfile struct {
+	Model                   string `json:"model"`
+	Revision                string `json:"revision"`
+	ArtifactDigest          string `json:"artifact_digest"`
+	TokenizerImplementation string `json:"tokenizer_implementation"`
+	Preprocessing           string `json:"preprocessing"`
+	Dimension               int    `json:"dimension"`
+	Encoding                string `json:"encoding"`
+	Pooling                 string `json:"pooling"`
+	Normalized              bool   `json:"normalized"`
+	Metric                  string `json:"metric"`
+}
+
+// semanticProfileV1 identifies indexes created before tokenizer implementation
+// identity became part of the profile. It is read only so those vectors can be
+// reported as incompatible and explicitly rebuilt.
+type semanticProfileV1 struct {
 	Model          string `json:"model"`
 	Revision       string `json:"revision"`
 	ArtifactDigest string `json:"artifact_digest"`
@@ -150,7 +166,7 @@ type semanticFusionCandidate struct {
 }
 
 func (p semanticProfile) identity() (string, string, error) {
-	for _, field := range []string{p.Model, p.Revision, p.ArtifactDigest, p.Preprocessing, p.Pooling} {
+	for _, field := range []string{p.Model, p.Revision, p.ArtifactDigest, p.TokenizerImplementation, p.Preprocessing, p.Pooling} {
 		if strings.TrimSpace(field) == "" || strings.TrimSpace(field) != field {
 			return "", "", fail("INVALID_PROFILE", "semantic profile identity fields must be nonempty and trimmed")
 		}
@@ -167,6 +183,28 @@ func (p semanticProfile) identity() (string, string, error) {
 	}
 	if p.Encoding != "float32-le" || p.Metric != "cosine" {
 		return "", "", fail("INVALID_PROFILE", "semantic profile requires float32-le encoding and cosine distance")
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", "", err
+	}
+	if len(raw) > maxSemanticProfileBytes {
+		return "", "", fail("INVALID_PROFILE", "semantic profile exceeds the supported bound")
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), string(raw), nil
+}
+
+func (p semanticProfileV1) identity() (string, string, error) {
+	// Validate the legacy fields with the same constraints as a current profile.
+	current := semanticProfile{
+		Model: p.Model, Revision: p.Revision, ArtifactDigest: p.ArtifactDigest,
+		TokenizerImplementation: "legacy-unpinned", Preprocessing: p.Preprocessing,
+		Dimension: p.Dimension, Encoding: p.Encoding, Pooling: p.Pooling,
+		Normalized: p.Normalized, Metric: p.Metric,
+	}
+	if _, _, err := current.identity(); err != nil {
+		return "", "", err
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -273,7 +311,16 @@ func readSemanticCheckpoint(ctx context.Context, tx *sql.Tx) (semanticCheckpoint
 	if err := json.Unmarshal([]byte(checkpoint.profileJSON), &profile); err != nil {
 		return semanticCheckpoint{}, false, fail("INDEX_INVALID", "semantic profile checkpoint is invalid")
 	}
-	profileID, profileJSON, err := profile.identity()
+	var profileID, profileJSON string
+	if profile.TokenizerImplementation == "" {
+		var legacy semanticProfileV1
+		if err := json.Unmarshal([]byte(checkpoint.profileJSON), &legacy); err != nil {
+			return semanticCheckpoint{}, false, fail("INDEX_INVALID", "semantic profile checkpoint is invalid")
+		}
+		profileID, profileJSON, err = legacy.identity()
+	} else {
+		profileID, profileJSON, err = profile.identity()
+	}
 	if err != nil || profileID != checkpoint.profileID || profileJSON != checkpoint.profileJSON {
 		return semanticCheckpoint{}, false, fail("INDEX_INVALID", "semantic profile checkpoint identity does not match")
 	}

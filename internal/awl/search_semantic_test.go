@@ -105,7 +105,8 @@ func syntheticProfile() semanticProfile {
 	digest := sha256.Sum256([]byte("synthetic-v1"))
 	return semanticProfile{
 		Model: "synthetic/test-encoder", Revision: "fixture-v1", ArtifactDigest: "sha256:" + hex.EncodeToString(digest[:]),
-		Preprocessing: "raw-markdown-v1", Dimension: 2, Encoding: "float32-le",
+		TokenizerImplementation: "fixture/tokenizer-v1",
+		Preprocessing:           "raw-markdown-v1", Dimension: 2, Encoding: "float32-le",
 		Pooling: "fixture", Normalized: true, Metric: "cosine",
 	}
 }
@@ -395,6 +396,88 @@ func TestSemanticProfileFreshnessAndProvenanceGuards(t *testing.T) {
 	current, err := searchSemantic(context.Background(), p, "", profile, []float32{0, 1}, 10)
 	if err != nil || len(current.Matches) != 1 || current.Matches[0].Path != "Notes/a.md" {
 		t.Fatalf("fresh semantic checkpoint depended on stale FTS: %+v err=%v", current, err)
+	}
+}
+
+func TestSemanticTokenizerIdentityPreventsLegacyVectorReuse(t *testing.T) {
+	files := map[string]string{"Notes/a.md": "# A\n\nsemantic-alpha\n"}
+	p, _ := semanticProject(t, files)
+	buildLexicalIndex(t, p)
+	profile := syntheticProfile()
+	indexed, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileID, _, err := profile.identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	incompatible := profile
+	incompatible.TokenizerImplementation = "fixture/other-tokenizer-v1"
+	incompatibleID, _, err := incompatible.identity()
+	if err != nil || incompatibleID == profileID {
+		t.Fatalf("tokenizer implementation did not change the semantic profile identity: id=%q err=%v", incompatibleID, err)
+	}
+	if got, err := inspectSemanticIndex(context.Background(), p, incompatible); err != nil || got.Status != "profile_mismatch" {
+		t.Fatalf("vectors were reusable with another tokenizer implementation: %+v err=%v", got, err)
+	}
+	if _, err := searchSemantic(context.Background(), p, "", incompatible, []float32{1, 0}, 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
+		t.Fatalf("query reused vectors from another tokenizer implementation: %v", err)
+	}
+	legacy := semanticProfileV1{
+		Model: profile.Model, Revision: profile.Revision, ArtifactDigest: profile.ArtifactDigest,
+		Preprocessing: profile.Preprocessing, Dimension: profile.Dimension,
+		Encoding: profile.Encoding, Pooling: profile.Pooling, Normalized: profile.Normalized,
+		Metric: profile.Metric,
+	}
+	legacyID, legacyJSON, err := legacy.identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyID == profileID {
+		t.Fatal("an unpinned legacy tokenizer identity reused the current profile ID")
+	}
+
+	db, err := openSearchIndex(p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(context.Background(), "UPDATE semantic_state SET profile_id=?,profile_json=? WHERE singleton=1", legacyID, legacyJSON); err != nil {
+		tx.Rollback()
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(context.Background(), "UPDATE semantic_passages SET profile_id=?", legacyID); err != nil {
+		tx.Rollback()
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := inspectSemanticIndex(context.Background(), p, profile); err != nil || got.Status != "profile_mismatch" {
+		t.Fatalf("legacy tokenizer index was not identified as incompatible: %+v err=%v", got, err)
+	}
+	if _, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
+		t.Fatalf("legacy vectors were silently reused: %v", err)
+	}
+
+	rebuilt, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false)
+	if err != nil || rebuilt.Status != "current" || rebuilt.ProfileID != profileID || rebuilt.ProfileID == legacyID {
+		t.Fatalf("explicit refresh did not replace legacy tokenizer vectors: %+v err=%v (prior=%+v)", rebuilt, err, indexed)
+	}
+	if got, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err != nil || len(got.Matches) != 1 {
+		t.Fatalf("rebuilt tokenizer profile is not searchable: %+v err=%v", got, err)
 	}
 }
 

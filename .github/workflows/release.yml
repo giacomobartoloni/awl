@@ -23,6 +23,9 @@ jobs:
     name: Native smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+      GOEXPERIMENT: simd
     strategy:
       fail-fast: false
       matrix:
@@ -42,8 +45,6 @@ jobs:
       - name: Verify embedded SQLite FTS5 and cache safety
         run: go test -count=1 -run 'TestSQLiteFTS5DriverAndPhraseQuery|TestSQLiteIndexRejectsUnknownDatabase' ./internal/awl
       - name: Verify SQLite vector capability (CGO-free test binary)
-        env:
-          CGO_ENABLED: '0'
         run: go test -count=1 -run '^TestSQLiteVector' ./internal/awl
       - name: Verify managed storage recovery
         if: matrix.os != 'windows-latest'

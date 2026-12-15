@@ -17,7 +17,8 @@ func TestGraniteSemanticProfilePinsValidatedArtifacts(t *testing.T) {
 	}
 	profile := graniteSemanticProfile(hex.EncodeToString(digest[:]))
 	if profile.Model != graniteModelID || profile.Revision != graniteModelRevision || profile.ArtifactDigest != "sha256:"+hex.EncodeToString(digest[:]) ||
-		profile.Dimension != graniteEmbeddingSize || profile.Pooling != "cls-token-l2" || !profile.Normalized || profile.Metric != "cosine" {
+		profile.TokenizerImplementation != graniteTokenizerID || profile.Dimension != graniteEmbeddingSize ||
+		profile.Pooling != "cls-token-l2" || !profile.Normalized || profile.Metric != "cosine" {
 		t.Fatalf("Granite semantic profile differs from the validated contract: %+v", profile)
 	}
 	if _, _, err := profile.identity(); err != nil {
