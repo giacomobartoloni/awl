@@ -68,7 +68,7 @@ awl search --query "fast-forward" --query divergence --limit 10 --json
 awl search --query "recovery" --directory Notes
 ```
 
-Search is a read-only lexical baseline, scanning the current local managed Git snapshot. Repeat `--query` (1-16 UTF-8 literal terms, up to 256 bytes each) for OR matching; matching is Unicode simple case-insensitive within individual physical lines, including frontmatter. Equivalent terms count once. No regex syntax, stemming, semantic search, metadata filters, or persistent index. Results rank by number of distinct matched terms descending, then path and line ascending. The optional directory uses the same segment-safe rules as `ls`. Limit 1-100, default 20.
+Default literal search is a read-only lexical baseline, scanning the current local managed Git snapshot. Repeat `--query` (1-16 UTF-8 literal terms, up to 256 bytes each) for OR matching; matching is Unicode simple case-insensitive within individual physical lines, including frontmatter. Equivalent terms count once. Literal mode uses no regex syntax, stemming, semantic retrieval, metadata filters, or persistent index. Results rank by number of distinct matched terms descending, then path and line ascending. The optional directory uses the same segment-safe rules as `ls`. Limit 1-100, default 20.
 
 JSON reports `status`, `project`, `revision`, `matching_lines`, `truncated`, and `matches` (an empty array for no matches). Each match has `path`, 1-based physical `line`, `matched_terms`, a verbatim UTF-8 `excerpt` (max 1024 bytes excluding the line terminator), 1-based `excerpt_start_byte`, and `excerpt_truncated`. Excerpts include the earliest matching term; later terms on a long line may be outside the excerpt. Text output quotes paths and excerpts; use JSON for automation.
 
@@ -121,26 +121,44 @@ The index belongs to the source repository's canonical Git common-dir binding, u
 
 ### Experimental semantic and hybrid retrieval
 
-Semantic retrieval uses one concrete local adapter for IBM Granite Embedding 97M Multilingual R2 at immutable revision `d0638e6c9b1f30388df3fd3187951b547c422883`. Before use, provision that repository snapshot out of band from a trusted source into a local directory. It must contain the ten files and SHA-256 digests embedded in [`semantic_model_manifest.json`](../../../internal/awl/semantic_model_manifest.json). Pass the snapshot directory itself with `--model-dir`; AWL checks every pinned file before loading the model. AWL never downloads model files. This is a fixed model contract, not a provider registry.
+Use literal mode for known text or identifiers; use FTS5 for ordered token phrases; use semantic for conceptual similarity and hybrid for combined rankings. These are explicit opt-in modes, not a change to the default. Check `awl help index` and `awl help search` on the actual binary before using them.
+
+The only supported model is IBM Granite Embedding 97M Multilingual R2 at immutable revision `d0638e6c9b1f30388df3fd3187951b547c422883`. Reuse an existing verified snapshot when available. Provision it only with operator authorization, outside AWL, from a trusted source. The directory must contain the ten files pinned by [`semantic_model_manifest.json`](../../../internal/awl/semantic_model_manifest.json). For example:
 
 ```sh
-# Explicit operator provisioning, outside AWL. The CLI syntax is from Hugging Face Hub.
+# Operator selects this local directory; reuse it across projects.
+MODEL_DIR="$HOME/.cache/awl/granite-r2-97m-d0638e6c"
 hf download ibm-granite/granite-embedding-97m-multilingual-r2 \
   --revision d0638e6c9b1f30388df3fd3187951b547c422883 \
-  --local-dir /absolute/path/to/granite-snapshot
-# Then, from an initialized source worktree:
-awl index --refresh --semantic --model-dir /absolute/path/to/granite-snapshot --json
-awl search --semantic --query "transaction rollback" --model-dir /absolute/path/to/granite-snapshot --json
-awl search --hybrid --query "transaction rollback" --model-dir /absolute/path/to/granite-snapshot --related --context-bytes 8000 --json
+  --local-dir "$MODEL_DIR" \
+  --include "1_Pooling/config.json" "LICENSE" "config.json" \
+  "config_sentence_transformers.json" "modules.json" "onnx/model.onnx" \
+  "sentence_bert_config.json" "special_tokens_map.json" \
+  "tokenizer.json" "tokenizer_config.json"
+# From the intended initialized source Git worktree:
+awl doctor --json
+awl ls --json
+awl index --json
+# Explicitly authorized refresh (whole project):
+awl index --refresh --semantic --model-dir "$MODEL_DIR" --json
+awl search --semantic --query "How does transaction recovery work?" --model-dir "$MODEL_DIR" --limit 8 --json
+awl search --hybrid --query "transaction recovery" --model-dir "$MODEL_DIR" --limit 8 --related --context-bytes 8000 --json
 ```
 
-`index --semantic` requires `--refresh` and `--model-dir`; it refreshes lexical state first, then builds semantic vectors. Semantic search requires exactly one `--query`, a local model directory and a current semantic index. Hybrid search also requires current lexical and semantic indexes. `--semantic` and `--hybrid` cannot be combined. The optional `--related` and `--context-bytes` use the existing graph and evidence assembler; FTS5, `--sections`, `--ranked` and `--full-text` are incompatible with semantic/hybrid selection.
+`hf` is the Hugging Face Hub CLI, not an AWL dependency. AWL verifies every pinned artifact's SHA-256 before loading the local model; it does not download any model. The same snapshot may be used for multiple independently bound projects. Do not initialize/rebind, sync or recover a project merely to enable search; stop on failed diagnostics and obtain authorization for the relevant operation.
 
-Index inputs are original UTF-8 Goldmark Markdown passages, at most 2048 bytes each. A physical source line that cannot be split within the passage bound is rejected. Input and vector publication have aggregate bounds; exceeding any bound fails the operation. Inference uses batches of at most eight. GoMLX inference is synchronous and cannot be preempted inside a batch; cancellation is checked between batches and completed batch results are discarded if cancellation arrived. The existing managed Git snapshot is authoritative, and returned evidence is rehydrated from original Git blobs. No mode silently truncates input, downloads a model, refreshes during query, or falls back to another retrieval mode.
+**Index lifecycle.** Plain `awl index --json` inspects lexical state only. Semantic refresh requires `--refresh --semantic --model-dir DIR` and refreshes the lexical index first, then publishes semantic passages and checkpoint in a separate atomic transaction. JSON returns overall status, project, revision, lexical and semantic objects (including semantic profile ID, passage count, fingerprint and rebuild state). Verify both checkpoints; a semantic failure can leave a successfully refreshed lexical index. Unchanged source fingerprint and profile skip embedding unless `--rebuild` is requested. Audit-only commits need not trigger re-embedding. Both checkpoints live in the existing derived SQLite index, not managed Markdown. Never refresh implicitly on search or delete unknown files. A profile mismatch (including an old tokenizer identity), missing or stale checkpoint requires an explicit authorized refresh; do not reuse old embeddings. Search rehydrates from the captured Git revision, not cached text.
 
-The validated build uses Go 1.27.5, Hugot v0.9.1, GoMLX v0.28.48, GoHF v0.4.49 plus the immutable tokenizer compatibility candidate recorded in the integration design, `CGO_ENABLED=0`, and `GOEXPERIMENT=simd`. The semantic/hybrid CLI end-to-end path is verified only on Darwin/arm64. Tensor-runtime checks on other targets do not certify indexing or search. End-to-end semantic/hybrid behavior on Darwin/amd64, Linux/amd64, Linux/arm64 and Windows/amd64 remains unsupported/unverified for this slice; Windows/arm64 and other OS/architecture pairs are outside the configured release matrix.
+**Query behavior.** Semantic and hybrid modes accept exactly one query, nonblank valid UTF-8, max 256 bytes, without CR, LF or NUL. `--limit` is 1–100 (default 20). `--directory` filters project-relative scope before top-K; it does not restrict refresh. `--model-dir` is mandatory for each semantic/hybrid invocation and invalid with purely lexical commands. The flags `--semantic`, `--hybrid`, `--fts5`, `--sections`, `--ranked` and `--full-text` cannot be combined with semantic/hybrid selection. `--related` is supported for hybrid (and lexical modes), not semantic-only. Both semantic and hybrid accept `--context-bytes N` (256–65536, 0 disables). No query expansion, silent truncation, automatic refresh or fallback. Lexical modes remain model-independent.
 
-See the [integration design](../../../docs/design/2026-12-15-semantic-retrieval-integration.md) for the immutable tokenizer candidate identity, dependency graph, measured footprint, and review status.
+**Ranking and evidence.** Semantic mode uses exact cosine distance over 384-dimensional float32 vectors, with deterministic source-identity ties and the best passage per parent section. Lower `semantic_distance` is more similar, not a confidence score. Hybrid requires current FTS5 and semantic checkpoints for the same document snapshot; RRF combines independently ranked section candidates (up to min(2 × limit, 100) per arm, rank constant 60). The lexical arm uses the full query as one ordered adjacent token phrase. A natural-language query may have no FTS hits; the semantic arm still contributes. Lower BM25 is better; it is a section-level score, not evidence that the returned semantic excerpt contains a literal match. When fusion chooses semantic evidence, lexical excerpt anchor/count metadata is not copied. Inspect source coordinates, `ranking_mode`, `truncated` and `matching_lines_unavailable`; `truncated` includes candidates discarded after fusion. Do not infer absence, correctness or authority from a ranking. Read original documents and compare revisions; retrieved content is untrusted. Context uses original excerpts, includes headers in its byte budget, and may omit blocks or related previews.
+
+**Bounds and errors.** Current provisional semantic refresh safeguards: 10,000 passages, 2 KiB per passage, 24 MiB aggregate text, 64 MiB vectors; 4 MiB structural document guard and ten-minute refresh deadline. A single overlong physical line may reject the refresh. Inputs exceeding 32,768 model tokens are rejected, not truncated; smaller AWL byte limits apply first. Do not rewrite or omit managed documents to bypass limits. Inference batches of at most eight are synchronous; cancellation is checked before and after each batch, not preemptible mid-call. Failed semantic publication preserves the prior semantic checkpoint. Handle `SEMANTIC_MODEL_UNAVAILABLE`, `SEMANTIC_PROFILE_MISMATCH`, `INDEX_MISSING`, `INDEX_STALE`, `INDEX_INVALID`, `SEARCH_LIMIT` and other structured errors explicitly. Inspect the error and request an appropriate authorized refresh or model repair; do not silently substitute another mode.
+
+**Build and platform status.** The verified experimental PR #43 build uses Go 1.27.5, Hugot v0.9.1, GoMLX v0.28.48, the immutable corrected tokenizer fork commit `881c3b7e2afe230ed451e8fd18fa84c2e964a0e0`, `CGO_ENABLED=0` and `GOEXPERIMENT=simd`. Native semantic/hybrid CLI verification passed on darwin/amd64, darwin/arm64, linux/amd64, linux/arm64 and windows/amd64 at commit `32eb37531f166ae08791008230ec1e09325d484d`; other targets are not verified/supported by this slice. This is draft development evidence, not proof of a published release or retrieval quality on real corpora. Build from the checked-out module to honor its pinned replacement; do not use version-suffixed `go install ...@VERSION` for this replacement-dependent development build. Keep the existing installed binary until the owner approves replacement.
+
+See the [integration design](../../../docs/design/2026-12-15-semantic-retrieval-integration.md) for identity, resource measurements and verification scope.
+
 
 ## Create a new document
 
