@@ -256,10 +256,9 @@ For exact flags, payload formats, exit codes, audit behavior, and safety rules, 
 | Available today | Not implemented / not certified |
 | --- | --- |
 | Local Git-backed Markdown operations, literal search and audit history | Automatic session capture and background sync |
-| Guarded YAML metadata edits and request replay | Persistent indexing, semantic/hybrid retrieval |
-| Explicit fast-forward-only Git sync | Merge/reconciliation of divergent histories |
-| Local diagnostics and reusable agent skill | Production-grade durability and full cross-platform operation coverage |
-| GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
+| Guarded YAML metadata edits and request replay | Merge/reconciliation of divergent histories |
+| Experimental SQLite FTS5 indexing and opt-in local semantic/hybrid retrieval | Production-grade durability and full cross-platform operation coverage |
+| Explicit fast-forward-only Git sync, local diagnostics, reusable agent skill, GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
 
 See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for published versions and changes. Crash recovery, concurrency edge cases, and platform hardening remain open areas of work.
 
@@ -304,3 +303,7 @@ awl search --query divergence --fts5 --related --context-bytes 8000 --json
 ```
 
 FTS5 performs token/phrase search and native BM25 ranking over Goldmark sections. Ordinary literal search is unchanged; missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md), [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md) and command reference for limits and recovery.
+
+### Experimental semantic and hybrid retrieval
+
+Semantic retrieval uses the pinned local Granite model described below. Provision that exact snapshot yourself, then explicitly run `awl index --refresh --semantic --model-dir /path/to/snapshot`. Query with `awl search --semantic --query TEXT --model-dir /path/to/snapshot` or `--hybrid`; these modes never download a model, refresh indexes, or fall back to lexical retrieval. The end-to-end CLI path has been verified on Darwin/arm64 only. See the [semantic retrieval design](docs/design/2026-12-15-semantic-retrieval-integration.md) and command reference for the model files, bounds and platform status.

@@ -84,14 +84,14 @@ type semanticPassage struct {
 type semanticEmbedder func(context.Context, []string) ([][]float32, error)
 
 type semanticIndexStatus struct {
-	Status      string
-	Revision    string
-	Fingerprint string
-	Indexed     string
-	BuiltAt     string
-	ProfileID   string
-	Passages    int
-	Rebuilt     bool
+	Status      string `json:"status"`
+	Revision    string `json:"revision"`
+	Fingerprint string `json:"document_fingerprint"`
+	Indexed     string `json:"indexed_fingerprint,omitempty"`
+	BuiltAt     string `json:"indexed_revision,omitempty"`
+	ProfileID   string `json:"profile_id"`
+	Passages    int    `json:"passages"`
+	Rebuilt     bool   `json:"rebuilt"`
 }
 
 type semanticCheckpoint struct {
