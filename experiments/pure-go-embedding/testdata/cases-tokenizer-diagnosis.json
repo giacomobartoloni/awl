@@ -1,0 +1,66 @@
+[
+  {
+    "id": "ignore-merges-capitalized",
+    "text": "Congratulations"
+  },
+  {
+    "id": "whitespace-ascii-repeated",
+    "text": "Token  word"
+  },
+  {
+    "id": "whitespace-nbsp-repeated",
+    "text": "Token  word"
+  },
+  {
+    "id": "whitespace-nbsp-single",
+    "text": "Token word"
+  },
+  {
+    "id": "whitespace-thin-space",
+    "text": "Token word"
+  },
+  {
+    "id": "whitespace-em-space",
+    "text": "Token word"
+  },
+  {
+    "id": "whitespace-ideographic",
+    "text": "Token　word"
+  },
+  {
+    "id": "whitespace-tab",
+    "text": "Token\tword"
+  },
+  {
+    "id": "whitespace-crlf",
+    "text": "Token\r\nword"
+  },
+  {
+    "id": "unicode-unassigned-noncharacter",
+    "text": "A􏿿B"
+  },
+  {
+    "id": "added-token-alone",
+    "text": "<|reserved_200020|>"
+  },
+  {
+    "id": "added-token-embedded",
+    "text": "a<|reserved_200020|>b"
+  },
+  {
+    "id": "added-token-left-adjacent",
+    "text": "a<|reserved_200020|>"
+  },
+  {
+    "id": "added-token-right-adjacent",
+    "text": "<|reserved_200020|>b"
+  },
+  {
+    "id": "added-token-word-boundaries",
+    "text": "a <|reserved_200020|> b"
+  },
+  {
+    "id": "added-token-punctuation-boundaries",
+    "text": "(<|reserved_200020|>)"
+  }
+]

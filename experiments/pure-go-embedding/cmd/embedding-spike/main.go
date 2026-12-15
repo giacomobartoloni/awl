@@ -16,11 +16,13 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/backends"
+	hugotoptions "github.com/knights-analytics/hugot/options"
 	"github.com/knights-analytics/hugot/pipelines"
 	"github.com/knights-analytics/hugot/util/vectorutil"
 )
@@ -84,20 +86,25 @@ type singleBatchParity struct {
 }
 
 type modelInfo struct {
-	ID                     string       `json:"id"`
-	Revision               string       `json:"revision"`
-	ArtifactManifestSHA256 string       `json:"artifact_manifest_sha256"`
-	Backend                string       `json:"backend"`
-	GoVersion              string       `json:"go_version"`
-	GOOS                   string       `json:"goos"`
-	GOARCH                 string       `json:"goarch"`
-	CGOEnabled             string       `json:"cgo_enabled"`
-	GOMAXPROCS             int          `json:"gomaxprocs"`
-	MaximumTokens          int          `json:"maximum_tokens"`
-	RuntimeModules         []moduleInfo `json:"runtime_modules"`
-	Inputs                 []tensorInfo `json:"inputs"`
-	Outputs                []tensorInfo `json:"outputs"`
-	Pooling                string       `json:"pooling"`
+	ID                      string       `json:"id"`
+	Revision                string       `json:"revision"`
+	ArtifactManifestSHA256  string       `json:"artifact_manifest_sha256"`
+	Backend                 string       `json:"backend"`
+	GoVersion               string       `json:"go_version"`
+	GOOS                    string       `json:"goos"`
+	GOARCH                  string       `json:"goarch"`
+	CGOEnabled              string       `json:"cgo_enabled"`
+	GOMAXPROCS              int          `json:"gomaxprocs"`
+	MaximumTokens           int          `json:"maximum_tokens"`
+	GoMLXBatchBuckets       []int        `json:"gomlx_batch_buckets"`
+	GoMLXSequenceBuckets    []int        `json:"gomlx_sequence_buckets"`
+	GoMLXMaxCache           int          `json:"gomlx_max_cache"`
+	GoMLXDynamicAxesEnabled bool         `json:"gomlx_dynamic_axes_enabled"`
+	GoMLXPaddingEnabled     bool         `json:"gomlx_padding_enabled"`
+	RuntimeModules          []moduleInfo `json:"runtime_modules"`
+	Inputs                  []tensorInfo `json:"inputs"`
+	Outputs                 []tensorInfo `json:"outputs"`
+	Pooling                 string       `json:"pooling"`
 }
 
 type timingInfo struct {
@@ -111,6 +118,11 @@ type timingInfo struct {
 	BatchRepetitions        int       `json:"batch_repetitions"`
 	BatchTotalMS            float64   `json:"batch_total_ms"`
 	BatchDocumentsPerSecond float64   `json:"batch_documents_per_second"`
+	MicrobatchSize          int       `json:"microbatch_size,omitempty"`
+	MicrobatchCalls         int       `json:"microbatch_calls,omitempty"`
+	MicrobatchInputShapes   [][]int   `json:"microbatch_input_shapes,omitempty"`
+	MicrobatchTotalMS       float64   `json:"microbatch_total_ms,omitempty"`
+	MicrobatchDocumentsPS   float64   `json:"microbatch_documents_per_second,omitempty"`
 }
 
 type result struct {
@@ -152,12 +164,26 @@ func run() error {
 	manifestPath := flag.String("manifest", "testdata/model-manifest.json", "path to the pinned model artifact manifest")
 	casesPath := flag.String("cases", "testdata/cases.json", "path to the synthetic input cases")
 	outputPath := flag.String("output", "", "required JSON result file path")
+	batchBucketArg := flag.String("batch-buckets", "", "optional comma-separated GoMLX batch buckets, for example 1,8,16")
+	sequenceBucketArg := flag.String("sequence-buckets", "", "optional comma-separated GoMLX sequence buckets, for example 32,64,128")
+	microbatchSize := flag.Int("microbatch-size", 0, "optional size for repeated grouped batches with variable sequence lengths")
 	flag.Parse()
 	if *modelDir == "" {
 		return errors.New("-model-dir is required; the experiment never downloads a model")
 	}
 	if *outputPath == "" {
 		return errors.New("-output is required because the GoMLX fallback logs to stdout")
+	}
+	if *microbatchSize < 0 {
+		return errors.New("-microbatch-size cannot be negative")
+	}
+	batchBuckets, err := parseBuckets(*batchBucketArg)
+	if err != nil {
+		return fmt.Errorf("parse batch buckets: %w", err)
+	}
+	sequenceBuckets, err := parseBuckets(*sequenceBucketArg)
+	if err != nil {
+		return fmt.Errorf("parse sequence buckets: %w", err)
 	}
 	modelDirAbs, err := filepath.Abs(*modelDir)
 	if err != nil {
@@ -187,7 +213,14 @@ func run() error {
 
 	ctx := context.Background()
 	loadStarted := time.Now()
-	session, err := hugot.NewGoSession(ctx)
+	var sessionOptions []hugotoptions.WithOption
+	if len(batchBuckets) > 0 {
+		sessionOptions = append(sessionOptions, hugotoptions.WithGoMLXBatchBuckets(batchBuckets))
+	}
+	if len(sequenceBuckets) > 0 {
+		sessionOptions = append(sessionOptions, hugotoptions.WithGoMLXSequenceBuckets(sequenceBuckets))
+	}
+	session, err := hugot.NewGoSession(ctx, sessionOptions...)
 	if err != nil {
 		return fmt.Errorf("create Hugot Go session: %w", err)
 	}
@@ -207,6 +240,9 @@ func run() error {
 	}
 	loadElapsed := time.Since(loadStarted)
 	model := pipeline.GetModel()
+	if model.GoMLXModel == nil {
+		return errors.New("expected Hugot's GoMLX model backend")
+	}
 	if err := validateModelSignature(model.InputsMeta, model.OutputsMeta); err != nil {
 		return err
 	}
@@ -271,6 +307,30 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var microbatchTotalMS float64
+	var microbatchCalls int
+	var microbatchInputShapes [][]int
+	if *microbatchSize > 0 {
+		groups := textGroups(texts, *microbatchSize)
+		microbatchCalls = len(groups)
+		microbatchInputShapes = inputShapes(tokenized, *microbatchSize)
+		for range 2 {
+			for _, group := range groups {
+				if _, err := pipeline.RunRaw(ctx, group); err != nil {
+					return fmt.Errorf("warm variable-length microbatch: %w", err)
+				}
+			}
+		}
+		started := time.Now()
+		for range batchRepetitions {
+			for _, group := range groups {
+				if _, err := pipeline.RunRaw(ctx, group); err != nil {
+					return fmt.Errorf("run variable-length microbatch: %w", err)
+				}
+			}
+		}
+		microbatchTotalMS = float64(time.Since(started).Microseconds()) / 1000
+	}
 	var memoryAfterWarm runtime.MemStats
 	runtime.ReadMemStats(&memoryAfterWarm)
 
@@ -297,16 +357,21 @@ func run() error {
 
 	measurement := result{
 		Model: modelInfo{
-			ID:                     modelID,
-			Revision:               modelRevision,
-			ArtifactManifestSHA256: manifestHash,
-			Backend:                "Hugot NewGoSession / GoMLX Go backend",
-			GOOS:                   runtime.GOOS,
-			GOARCH:                 runtime.GOARCH,
-			CGOEnabled:             buildSetting("CGO_ENABLED"),
-			GOMAXPROCS:             runtime.GOMAXPROCS(0),
-			MaximumTokens:          model.MaxPositionEmbeddings,
-			Pooling:                "raw last_hidden_state[0] followed by Hugot vectorutil.Normalize(p=2)",
+			ID:                      modelID,
+			Revision:                modelRevision,
+			ArtifactManifestSHA256:  manifestHash,
+			Backend:                 "Hugot NewGoSession / GoMLX Go backend",
+			GOOS:                    runtime.GOOS,
+			GOARCH:                  runtime.GOARCH,
+			CGOEnabled:              buildSetting("CGO_ENABLED"),
+			GOMAXPROCS:              runtime.GOMAXPROCS(0),
+			MaximumTokens:           model.MaxPositionEmbeddings,
+			GoMLXBatchBuckets:       append([]int(nil), model.GoMLXModel.BatchBuckets...),
+			GoMLXSequenceBuckets:    append([]int(nil), model.GoMLXModel.SequenceBuckets...),
+			GoMLXMaxCache:           model.GoMLXModel.MaxCache,
+			GoMLXDynamicAxesEnabled: model.GoMLXModel.DynamicAxesEnabled,
+			GoMLXPaddingEnabled:     model.GoMLXModel.PaddingEnabled,
+			Pooling:                 "raw last_hidden_state[0] followed by Hugot vectorutil.Normalize(p=2)",
 		},
 		Timings: timingInfo{
 			BatchRepetitions: batchRepetitions,
@@ -351,6 +416,13 @@ func run() error {
 	measurement.Timings.BatchSize = len(cases)
 	measurement.Timings.BatchTotalMS = batchMS
 	measurement.Timings.BatchDocumentsPerSecond = float64(len(cases)*batchRepetitions) / batchElapsed.Seconds()
+	if *microbatchSize > 0 {
+		measurement.Timings.MicrobatchSize = *microbatchSize
+		measurement.Timings.MicrobatchCalls = microbatchCalls
+		measurement.Timings.MicrobatchInputShapes = microbatchInputShapes
+		measurement.Timings.MicrobatchTotalMS = microbatchTotalMS
+		measurement.Timings.MicrobatchDocumentsPS = float64(len(cases)*batchRepetitions) / (microbatchTotalMS / 1000)
+	}
 	measurement.Model.GoVersion = runtime.Version()
 	measurement.Model.RuntimeModules = relevantModules()
 	measurement.Model.Inputs = tensorInfos(model.InputsMeta)
@@ -394,6 +466,50 @@ func readCases(path string) ([]testCase, error) {
 		seen[input.ID] = struct{}{}
 	}
 	return cases, nil
+}
+
+func parseBuckets(value string) ([]int, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+
+	parts := strings.Split(value, ",")
+	buckets := make([]int, 0, len(parts))
+	previous := 0
+	for _, part := range parts {
+		bucket, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an integer", part)
+		}
+		if bucket <= previous {
+			return nil, fmt.Errorf("bucket sizes must be positive and strictly increasing")
+		}
+		buckets = append(buckets, bucket)
+		previous = bucket
+	}
+	return buckets, nil
+}
+
+func textGroups(texts []string, size int) [][]string {
+	groups := make([][]string, 0, (len(texts)+size-1)/size)
+	for start := 0; start < len(texts); start += size {
+		end := min(start+size, len(texts))
+		groups = append(groups, texts[start:end])
+	}
+	return groups
+}
+
+func inputShapes(tokenized []backends.TokenizedInput, size int) [][]int {
+	shapes := make([][]int, 0, (len(tokenized)+size-1)/size)
+	for start := 0; start < len(tokenized); start += size {
+		end := min(start+size, len(tokenized))
+		sequenceLength := 0
+		for _, input := range tokenized[start:end] {
+			sequenceLength = max(sequenceLength, len(input.TokenIDs))
+		}
+		shapes = append(shapes, []int{end - start, sequenceLength})
+	}
+	return shapes
 }
 
 func verifyModelArtifacts(modelDir, manifestPath string) (string, error) {
