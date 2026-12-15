@@ -11,6 +11,9 @@ on:
       - 'internal/awl/**'
       - 'README.md'
       - 'docs/design/2026-12-15-semantic-retrieval-integration.md'
+  push:
+    branches:
+      - feat/semantic-retrieval
   workflow_dispatch:
 
 permissions:
