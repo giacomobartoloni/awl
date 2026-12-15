@@ -1,0 +1,62 @@
+[
+  {
+    "id": "english-source-integrity-query",
+    "text": "How can I verify that a semantic index matches the current Git source revision?"
+  },
+  {
+    "id": "english-source-integrity-passage",
+    "text": "The semantic index should store the source Git object ID and verify it before returning a passage."
+  },
+  {
+    "id": "italian-source-integrity-query",
+    "text": "Come verificare che un indice semantico corrisponda alla revisione Git sorgente corrente?"
+  },
+  {
+    "id": "italian-source-integrity-passage",
+    "text": "L'indice semantico conserva l'object ID Git sorgente e lo ricontrolla prima di restituire un passaggio."
+  },
+  {
+    "id": "code-query",
+    "text": "What prevents a stale passage from being returned after a Git commit?"
+  },
+  {
+    "id": "code-passage",
+    "text": "func verifyRevision(path string, oid string) error { return verifyGitObject(path, oid) }"
+  },
+  {
+    "id": "unicode",
+    "text": "Ricerca semantica: café, città, 東京, emoji 🧠."
+  },
+  {
+    "id": "empty",
+    "text": ""
+  },
+  {
+    "id": "tokenizer-capitalized-rare-word",
+    "text": "Congratulations"
+  },
+  {
+    "id": "tokenizer-multilingual-word",
+    "text": "Gujarati"
+  },
+  {
+    "id": "tokenizer-code-identifier",
+    "text": "@Autowired"
+  },
+  {
+    "id": "tokenizer-leading-and-repeated-spaces",
+    "text": " WARRANTY OF MERCHANTABILITY"
+  },
+  {
+    "id": "tokenizer-multilingual-vocabulary",
+    "text": "An enthusiast"
+  },
+  {
+    "id": "tokenizer-nonbreaking-spaces",
+    "text": "Token\u00a0\u00a0word"
+  },
+  {
+    "id": "tokenizer-non-special-added-token",
+    "text": "a<|reserved_200020|>b"
+  }
+]
