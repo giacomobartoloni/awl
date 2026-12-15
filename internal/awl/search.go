@@ -27,6 +27,10 @@ type searchMatch struct {
 	Ranking          *searchSignals `json:"ranking,omitempty"`
 	BM25             *float64       `json:"bm25,omitempty"`
 	FTSAnchor        string         `json:"fts_anchor,omitempty"`
+	SemanticDistance *float64       `json:"semantic_distance,omitempty"`
+	sectionIdentity  semanticSectionIdentity
+	passageStartByte int
+	passageEndByte   int
 }
 
 type searchResponse struct {
