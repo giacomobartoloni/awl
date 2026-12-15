@@ -67,13 +67,13 @@ Download the appropriate archive and `checksums.txt` from the same [GitHub Relea
 | Linux ARM64 | `linux_arm64.tar.gz` |
 | Windows x86-64 | `windows_amd64.zip` |
 
-Prebuilt binaries require Git on `PATH`, not the Go toolchain. macOS release binaries are not yet signed or notarized; follow platform and organizational security policies. The build matrix is not a certification of all operations on every platform.
+Prebuilt binaries require Git on `PATH`, not the Go toolchain. Binaries built with Go 1.27 require macOS 13 Ventura or later. macOS release binaries are not yet signed or notarized; follow platform and organizational security policies. The build matrix is not a certification of all operations on every platform.
 
 See the [installation guide](docs/installation.md) for checksum verification, extraction, prerequisites, and platform-specific notes.
 
 ### Install with Go
 
-With Go 1.25 or later:
+With Go 1.27.5 or later:
 
 ```sh
 go install github.com/giacomobartoloni/awl/cmd/awl@latest
@@ -286,7 +286,7 @@ See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for publ
 
 Bug reports, reproducible edge cases, documentation improvements, and focused proposals are welcome, especially around data integrity, Markdown/YAML compatibility, and agent-friendly CLI behavior.
 
-Open a [GitHub issue](https://github.com/giacomobartoloni/awl/issues) or a focused pull request. Distinguish implemented behavior from proposed design and include verification for changes. For Go development, use Go 1.25 or later and run `go test ./...` from the repository root.
+Open a [GitHub issue](https://github.com/giacomobartoloni/awl/issues) or a focused pull request. Distinguish implemented behavior from proposed design and include verification for changes. For Go development, use Go 1.27.5 or later and run `go test ./...` from the repository root.
 
 ## License
 

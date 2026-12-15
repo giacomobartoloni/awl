@@ -1,6 +1,6 @@
 module github.com/giacomobartoloni/awl
 
-go 1.25.0
+go 1.27.5
 
 require (
 	github.com/yuin/goldmark/v2 v2.1.16

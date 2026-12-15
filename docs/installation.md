@@ -16,6 +16,8 @@ The release packaging currently targets:
 | Linux | arm64, amd64 | `.tar.gz` |
 | Windows | amd64 | `.zip` |
 
+Binaries built with Go 1.27 require macOS 13 Ventura or later.
+
 This is a build matrix, **not a platform-support certification**. The release workflow smoke-tests startup on native macOS, Linux, and Windows runners; it does not certify all operations, storage durability, or every CPU architecture. Windows/arm64 is intentionally deferred until it can be validated.
 
 ## Precompiled releases
@@ -34,7 +36,7 @@ Archives use the naming scheme `awl_VERSION_OS_ARCH.tar.gz` or `awl_VERSION_wind
 
 ## Install using Go
 
-If Go 1.23 or later is already installed:
+If Go 1.27.5 or later is already installed:
 
 ```sh
 go install github.com/giacomobartoloni/awl/cmd/awl@latest
