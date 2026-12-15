@@ -117,8 +117,6 @@ jobs:
           GOSUMDB: 'off'
           http_proxy: 'http://127.0.0.1:9'
           https_proxy: 'http://127.0.0.1:9'
-          HTTP_PROXY: 'http://127.0.0.1:9'
-          HTTPS_PROXY: 'http://127.0.0.1:9'
           NO_PROXY: ''
           CGO_ENABLED: '0'
           GOEXPERIMENT: simd

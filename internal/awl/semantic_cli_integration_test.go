@@ -71,8 +71,7 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 	offline := []string{
 		"HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_DATASETS_OFFLINE=1",
 		"GOPROXY=off", "GOSUMDB=off", "http_proxy=http://127.0.0.1:9",
-		"https_proxy=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9",
-		"HTTPS_PROXY=http://127.0.0.1:9", "NO_PROXY=",
+		"https_proxy=http://127.0.0.1:9", "NO_PROXY=",
 	}
 	code, out, stderr = c.callWithEnv(offline, nil, "index", "--refresh", "--semantic", "--model-dir", modelDir, "--json")
 	if code != 0 {
