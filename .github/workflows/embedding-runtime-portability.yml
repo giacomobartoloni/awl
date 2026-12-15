@@ -204,6 +204,9 @@ jobs:
             label="$(basename "$summary" .json)"
             echo "::notice title=portability ${{ matrix.platform }} $label::$(cat "$summary")"
           done
+          if [ -f "$OUT_DIR/cancellation.json" ]; then
+            echo "::notice title=portability ${{ matrix.platform }} cancellation::$(tr -d '\n' < "$OUT_DIR/cancellation.json")"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
