@@ -134,6 +134,30 @@ type parityOutput struct {
 	Failures             []string           `json:"failures"`
 }
 
+type summaryOutput struct {
+	GOOS                  string   `json:"goos"`
+	GOARCH                string   `json:"goarch"`
+	GoVersion             string   `json:"go_version"`
+	GoExperiment          string   `json:"goexperiment,omitempty"`
+	CGOEnabled            string   `json:"cgo_enabled,omitempty"`
+	BackendDescription    string   `json:"backend_description"`
+	ActiveArchitectures   []string `json:"active_architectures"`
+	BinaryFormat          string   `json:"binary_format"`
+	ImportedLibraries     []string `json:"imported_libraries"`
+	InputShape            []int64  `json:"input_shape"`
+	ColdModelLoadSeconds  float64  `json:"cold_model_load_seconds"`
+	FirstBatchInferenceMS float64  `json:"first_batch_inference_ms"`
+	TotalProcessSeconds   float64  `json:"total_process_seconds"`
+	PeakRSSBytes          uint64   `json:"peak_rss_bytes"`
+	NumericalParity       bool     `json:"numerical_parity"`
+	RankOrderConsistent   bool     `json:"rank_order_consistent"`
+	MaximumAbsoluteError  float64  `json:"maximum_absolute_error"`
+	MinimumCosine         float64  `json:"minimum_cosine"`
+	ComparedOrderings     int      `json:"compared_orderings"`
+	FlippedComparisons    int      `json:"flipped_comparisons"`
+	SkippedNearTies       int      `json:"skipped_near_ties"`
+}
+
 type result struct {
 	Model                modelOutput       `json:"model"`
 	InputSource          string            `json:"input_source"`
@@ -173,6 +197,7 @@ func run() error {
 	inputsPath := flag.String("inputs", "", "official ONNX reference tensor JSON")
 	diagnosticsPath := flag.String("tokenizer-diagnostics", "", "optional actual Hugot text-tokenization output to retain for the raw-text comparator")
 	outputPath := flag.String("output", "", "output JSON path")
+	summaryOutputPath := flag.String("summary-output", "", "optional concise one-line summary JSON path")
 	verifyGOOS := flag.String("verify-goos", "", "optional required runtime.GOOS for native verification")
 	verifyGOARCH := flag.String("verify-goarch", "", "optional required runtime.GOARCH for native verification")
 	verifySIMD := flag.String("verify-simd", "", "optional required SIMD state: enabled or disabled")
@@ -389,6 +414,38 @@ func run() error {
 	}
 	if err := writeJSON(*outputPath, result); err != nil {
 		return fmt.Errorf("write GoMLX tensor parity output: %w", err)
+	}
+	if *summaryOutputPath != "" {
+		summary := summaryOutput{
+			GOOS:                  result.Model.GOOS,
+			GOARCH:                result.Model.GOARCH,
+			GoVersion:             result.Model.GoVersion,
+			GoExperiment:          result.Model.GoExperiment,
+			CGOEnabled:            result.Model.CGOEnabled,
+			BackendDescription:    result.Model.BackendDescription,
+			ActiveArchitectures:   result.Model.ActiveArchitectures,
+			BinaryFormat:          result.Model.BinaryFormat,
+			ImportedLibraries:     result.Model.ImportedLibraries,
+			InputShape:            result.SharedInputShape,
+			ColdModelLoadSeconds:  result.Timings.ColdModelLoadSeconds,
+			FirstBatchInferenceMS: result.Timings.FirstBatchInferenceMS,
+			TotalProcessSeconds:   result.Timings.TotalProcessSeconds,
+			PeakRSSBytes:          result.Memory.PeakRSSBytes,
+			NumericalParity:       result.Parity.NumericalParity,
+			RankOrderConsistent:   result.Parity.RankOrderConsistent,
+			MaximumAbsoluteError:  result.Parity.MaximumAbsoluteError,
+			MinimumCosine:         result.Parity.MinimumCosine,
+			ComparedOrderings:     result.Parity.ComparedOrderings,
+			FlippedComparisons:    result.Parity.FlippedComparisons,
+			SkippedNearTies:       result.Parity.SkippedNearTies,
+		}
+		encoded, err := json.Marshal(summary)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*summaryOutputPath, append(encoded, '\n'), 0o600); err != nil {
+			return fmt.Errorf("write summary output: %w", err)
+		}
 	}
 	if err := verifyExpectations(*verifyGOOS, *verifyGOARCH, *verifySIMD, result.Model); err != nil {
 		return err

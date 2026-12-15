@@ -106,9 +106,9 @@ jobs:
       run:
         working-directory: experiments/pure-go-embedding
     env:
-      MODEL_DIR: .portability-model
-      BIN_DIR: .portability-bin
-      OUT_DIR: .portability-out
+      MODEL_DIR: portability-model
+      BIN_DIR: portability-bin
+      OUT_DIR: portability-out
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -182,12 +182,12 @@ jobs:
             "$@" >> "$log" 2>&1
           }
           trap 'status=$?; echo "::error::native runtime probe failed with exit code $status"; tail -n 40 "$log" | while IFS= read -r line; do echo "::error::$line"; done' ERR
-          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-short.json" -verify-simd enabled
-          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/simd-long-mixed.json" -verify-simd enabled
+          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-short.json" -summary-output "$OUT_DIR/summary-simd-short.json" -verify-simd enabled
+          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/simd-long-mixed.json" -summary-output "$OUT_DIR/summary-simd-long-mixed.json" -verify-simd enabled
           run_logged env GOMLX_GO_SIMD_NEON=0 GOMLX_GO_SIMD_SVE=0 GOMLX_GO_SIMD_SME=0 GOMLX_GO_SIMD_AVX2=0 GOMLX_GO_SIMD_AVX512=0 \
-            "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-features-disabled-short.json" -verify-simd enabled
-          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/fallback-short.json" -verify-simd disabled
-          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/fallback-long-mixed.json" -verify-simd disabled
+            "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-features-disabled-short.json" -summary-output "$OUT_DIR/summary-simd-features-disabled-short.json" -verify-simd enabled
+          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/fallback-short.json" -summary-output "$OUT_DIR/summary-fallback-short.json" -verify-simd disabled
+          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/fallback-long-mixed.json" -summary-output "$OUT_DIR/summary-fallback-long-mixed.json" -verify-simd disabled
           run_logged env AWL_TENSOR_MODEL_DIR="$MODEL_DIR" \
             AWL_TENSOR_INPUTS=testdata/reference-tensors-short.json \
             AWL_TENSOR_LONG_INPUTS=testdata/reference-tensors-long-mixed.json \
@@ -195,9 +195,18 @@ jobs:
             "$cancellation_test" -test.v -test.run '^TestRunTensorsCancellation$' -test.count=1
           trap - ERR
           cat "$log"
+      - name: Publish concise native summaries as annotations
+        if: always()
+        shell: bash
+        run: |
+          for summary in "$OUT_DIR"/summary-*.json; do
+            [ -f "$summary" ] || continue
+            label="$(basename "$summary" .json)"
+            echo "::notice title=portability ${{ matrix.platform }} $label::$(cat "$summary")"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: embedding-runtime-portability-native-${{ matrix.slug }}
-          path: experiments/pure-go-embedding/.portability-out
+          path: experiments/pure-go-embedding/portability-out
           if-no-files-found: warn
