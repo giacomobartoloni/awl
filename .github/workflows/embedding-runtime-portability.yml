@@ -168,24 +168,33 @@ jobs:
           https_proxy: 'http://127.0.0.1:9'
           NO_PROXY: ''
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
           ext=""
           if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
           simd="$BIN_DIR/tensor-parity-simd$ext"
           fallback="$BIN_DIR/tensor-parity-fallback$ext"
           cancellation_test="$BIN_DIR/cancellation.test$ext"
           common=(-model-dir "$MODEL_DIR" -manifest testdata/model-manifest.json -verify-goos "${{ matrix.goos }}" -verify-goarch "${{ matrix.goarch }}")
-          "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-short.json" -verify-simd enabled
-          "$simd" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/simd-long-mixed.json" -verify-simd enabled
-          env GOMLX_GO_SIMD_NEON=0 GOMLX_GO_SIMD_SVE=0 GOMLX_GO_SIMD_SME=0 GOMLX_GO_SIMD_AVX2=0 GOMLX_GO_SIMD_AVX512=0 \
+          log="$OUT_DIR/run.log"
+          : > "$log"
+          run_logged() {
+            printf '+ %s\n' "$*" >> "$log"
+            "$@" >> "$log" 2>&1
+          }
+          trap 'status=$?; echo "::error::native runtime probe failed with exit code $status"; tail -n 40 "$log" | while IFS= read -r line; do echo "::error::$line"; done' ERR
+          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-short.json" -verify-simd enabled
+          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/simd-long-mixed.json" -verify-simd enabled
+          run_logged env GOMLX_GO_SIMD_NEON=0 GOMLX_GO_SIMD_SVE=0 GOMLX_GO_SIMD_SME=0 GOMLX_GO_SIMD_AVX2=0 GOMLX_GO_SIMD_AVX512=0 \
             "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-features-disabled-short.json" -verify-simd enabled
-          "$fallback" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/fallback-short.json" -verify-simd disabled
-          "$fallback" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/fallback-long-mixed.json" -verify-simd disabled
-          env AWL_TENSOR_MODEL_DIR="$MODEL_DIR" \
+          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/fallback-short.json" -verify-simd disabled
+          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/fallback-long-mixed.json" -verify-simd disabled
+          run_logged env AWL_TENSOR_MODEL_DIR="$MODEL_DIR" \
             AWL_TENSOR_INPUTS=testdata/reference-tensors-short.json \
             AWL_TENSOR_LONG_INPUTS=testdata/reference-tensors-long-mixed.json \
             AWL_CANCELLATION_REPORT="$OUT_DIR/cancellation.json" \
             "$cancellation_test" -test.v -test.run '^TestRunTensorsCancellation$' -test.count=1
+          trap - ERR
+          cat "$log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
