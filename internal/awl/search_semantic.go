@@ -932,11 +932,14 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 			return searchResponse{}, err
 		}
 	}
-	lexical, err := ftsResponse(ctx, tx, p, revision, prefix, blobs, queries, terms, limit)
+	// Each arm can contribute distinct sections. Keep the candidate pool wider
+	// than the final result page so truncation after fusion is observable.
+	candidateLimit := min(maxSearchResults, limit*2)
+	lexical, err := ftsResponse(ctx, tx, p, revision, prefix, blobs, queries, terms, candidateLimit)
 	if err != nil {
 		return searchResponse{}, err
 	}
-	candidates, semanticCount, err := semanticCandidateSections(ctx, tx, profile, queryBytes, prefix, limit)
+	candidates, semanticCount, err := semanticCandidateSections(ctx, tx, profile, queryBytes, prefix, candidateLimit)
 	if err != nil {
 		return searchResponse{}, err
 	}
@@ -944,7 +947,7 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 	if err != nil {
 		return searchResponse{}, err
 	}
-	matches, err := reciprocalRankFusion(lexical.Matches, semantic, limit)
+	matches, fusionTruncated, err := reciprocalRankFusion(lexical.Matches, semantic, limit)
 	if err != nil {
 		return searchResponse{}, err
 	}
@@ -952,7 +955,7 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 		Status: "ok", Project: p.Slug, Revision: revision,
 		Unit: "section", RankingMode: "reciprocal-rank-fusion",
 		MatchingLinesUnavailable: true,
-		Truncated:                lexical.Truncated || semanticCount > len(semantic),
+		Truncated:                lexical.Truncated || semanticCount > len(semantic) || fusionTruncated,
 		Matches:                  matches,
 	}
 	if related {
@@ -964,9 +967,9 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 	return response, nil
 }
 
-func reciprocalRankFusion(lexical, semantic []searchMatch, limit int) ([]searchMatch, error) {
+func reciprocalRankFusion(lexical, semantic []searchMatch, limit int) ([]searchMatch, bool, error) {
 	if limit < 1 || limit > maxSearchResults {
-		return nil, fail("USAGE", "hybrid limit must be between 1 and 100")
+		return nil, false, fail("USAGE", "hybrid limit must be between 1 and 100")
 	}
 	const rankConstant = 60.0
 	bySection := make(map[semanticSectionIdentity]*semanticFusionCandidate, len(lexical)+len(semantic))
@@ -992,9 +995,9 @@ func reciprocalRankFusion(lexical, semantic []searchMatch, limit int) ([]searchM
 					lexicalHit := item.match
 					item.match = match
 					if item.lexicalSeen {
+						// BM25 is a section-level score; lexical anchors and term counts
+						// describe the lexical excerpt and do not transfer to this span.
 						item.match.BM25 = lexicalHit.BM25
-						item.match.FTSAnchor = lexicalHit.FTSAnchor
-						item.match.MatchedTerms = lexicalHit.MatchedTerms
 					}
 					item.semanticSeen = true
 				}
@@ -1012,10 +1015,10 @@ func reciprocalRankFusion(lexical, semantic []searchMatch, limit int) ([]searchM
 		return nil
 	}
 	if err := add(lexical, false); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := add(semantic, true); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	items := make([]semanticFusionCandidate, 0, len(bySection))
 	for _, item := range bySection {
@@ -1042,5 +1045,5 @@ func reciprocalRankFusion(lexical, semantic []searchMatch, limit int) ([]searchM
 	for _, item := range items[:min(limit, len(items))] {
 		hits = append(hits, item.match)
 	}
-	return hits, nil
+	return hits, len(items) > limit, nil
 }

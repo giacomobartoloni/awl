@@ -227,6 +227,87 @@ func TestSemanticGitSQLiteSearchAndHybridEvidence(t *testing.T) {
 	}
 }
 
+func TestHybridSemanticPassageDoesNotInheritLexicalExcerptProvenance(t *testing.T) {
+	content := "# Shared\n\nlexical-needle appears only in the first passage.\n\n" +
+		strings.Repeat("neutral filler keeps the later passage separate\n", 70) +
+		"\nsemantic-target appears only in the later passage.\n"
+	p, _ := semanticProject(t, map[string]string{"Notes/shared.md": content})
+	buildLexicalIndex(t, p)
+	profile := syntheticProfile()
+	if _, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil {
+		t.Fatal(err)
+	}
+	terms, err := compileSearchTerms([]string{"lexical-needle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lexical, err := persistentFTSSearch(p, "Notes", []string{"lexical-needle"}, terms, 10, false)
+	if err != nil || len(lexical.Matches) != 1 {
+		t.Fatalf("lexical fixture: %+v err=%v", lexical, err)
+	}
+	semantic, err := searchSemantic(context.Background(), p, "Notes", profile, []float32{1, 0}, 10)
+	if err != nil || len(semantic.Matches) != 1 {
+		t.Fatalf("semantic fixture: %+v err=%v", semantic, err)
+	}
+	if lexical.Matches[0].Excerpt == semantic.Matches[0].Excerpt ||
+		!strings.Contains(lexical.Matches[0].Excerpt, "lexical-needle") ||
+		strings.Contains(semantic.Matches[0].Excerpt, "lexical-needle") ||
+		!strings.Contains(semantic.Matches[0].Excerpt, "semantic-target") {
+		t.Fatalf("fixture excerpts are not distinct source spans: lexical=%+v semantic=%+v", lexical.Matches[0], semantic.Matches[0])
+	}
+	lexicalStart := strings.Index(content, lexical.Matches[0].Excerpt)
+	semanticStart, semanticEnd := semantic.Matches[0].passageStartByte, semantic.Matches[0].passageEndByte
+	if lexicalStart < 0 || semanticEnd > len(content) ||
+		lexicalStart+len(lexical.Matches[0].Excerpt) > semanticStart && semanticEnd > lexicalStart {
+		t.Fatalf("fixture source ranges overlap: lexical start=%d semantic range=[%d,%d)", lexicalStart, semanticStart, semanticEnd)
+	}
+
+	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"lexical-needle"}, terms, profile, []float32{1, 0}, 10, false)
+	if err != nil || len(hybrid.Matches) != 1 {
+		t.Fatalf("hybrid search: %+v err=%v", hybrid, err)
+	}
+	got := hybrid.Matches[0]
+	if got.Excerpt != semantic.Matches[0].Excerpt || got.FTSAnchor != "" || got.MatchedTerms != 0 || got.BM25 == nil {
+		t.Fatalf("hybrid evidence inherited provenance from a different excerpt or lost its section score: %+v", got)
+	}
+}
+
+func TestHybridTruncatedIncludesCandidatesDiscardedAfterFusion(t *testing.T) {
+	files := map[string]string{
+		"Notes/a-lexical.md":  "# Lexical\n\nlexical-needle only\n",
+		"Notes/b-semantic.md": "# Semantic\n\nsemantic-target only\n",
+	}
+	p, _ := semanticProject(t, files)
+	buildLexicalIndex(t, p)
+	profile := syntheticProfile()
+	if _, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil {
+		t.Fatal(err)
+	}
+	terms, err := compileSearchTerms([]string{"lexical-needle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lexical, err := persistentFTSSearch(p, "Notes", []string{"lexical-needle"}, terms, 2, false)
+	if err != nil || lexical.Truncated || len(lexical.Matches) != 1 {
+		t.Fatalf("lexical arm should be complete: %+v err=%v", lexical, err)
+	}
+	semantic, err := searchSemantic(context.Background(), p, "Notes", profile, []float32{1, 0}, 2)
+	if err != nil || semantic.Truncated || len(semantic.Matches) != 2 {
+		t.Fatalf("semantic arm should be complete: %+v err=%v", semantic, err)
+	}
+	if semantic.Matches[0].Path != "Notes/b-semantic.md" {
+		t.Fatalf("semantic arm did not contribute the distinct section: %+v", semantic.Matches)
+	}
+
+	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"lexical-needle"}, terms, profile, []float32{1, 0}, 1, false)
+	if err != nil || len(hybrid.Matches) != 1 {
+		t.Fatalf("hybrid search: %+v err=%v", hybrid, err)
+	}
+	if !hybrid.Truncated || hybrid.Matches[0].Path != "Notes/a-lexical.md" {
+		t.Fatalf("hybrid page discarded a fused candidate without reporting truncation: %+v", hybrid)
+	}
+}
+
 func TestSemanticPassageSourceOffsetsAndBounds(t *testing.T) {
 	var filler strings.Builder
 	for i := 0; i < 240; i++ {
@@ -432,12 +513,12 @@ func TestSemanticVectorValidationAndRRF(t *testing.T) {
 		{Path: "b.md", Excerpt: "best semantic passage", SemanticDistance: &distance, sectionIdentity: identity("b.md", 0), passageStartByte: 5},
 		{Path: "c.md", sectionIdentity: identity("c.md", 0)},
 	}
-	got, err := reciprocalRankFusion(lexical, semantic, 10)
-	if err != nil {
+	got, truncated, err := reciprocalRankFusion(lexical, semantic, 10)
+	if err != nil || truncated {
 		t.Fatal(err)
 	}
 	if len(got) != 3 || got[0].Path != "b.md" || got[0].Excerpt != "best semantic passage" ||
-		got[0].BM25 != &lexicalScore || got[0].FTSAnchor != "literal-anchor" ||
+		got[0].BM25 != &lexicalScore || got[0].FTSAnchor != "" || got[0].MatchedTerms != 0 ||
 		got[1].Path != "a.md" || got[2].Path != "c.md" {
 		t.Fatalf("RRF merge, deduplication, or evidence provenance differs: %+v", got)
 	}
@@ -447,11 +528,11 @@ func TestSemanticVectorValidationAndRRF(t *testing.T) {
 		{Path: "a.md", sectionIdentity: identity("a.md", 0)},
 	}
 	tiedSemantic := []searchMatch{{Path: "a.md", sectionIdentity: identity("a.md", 0)}}
-	tied, err := reciprocalRankFusion(tiedLexical[:1], tiedSemantic, 2)
-	if err != nil || len(tied) != 2 || tied[0].Path != "a.md" || tied[1].Path != "z.md" {
+	tied, truncated, err := reciprocalRankFusion(tiedLexical[:1], tiedSemantic, 2)
+	if err != nil || truncated || len(tied) != 2 || tied[0].Path != "a.md" || tied[1].Path != "z.md" {
 		t.Fatalf("RRF tie ordering is nondeterministic: %+v err=%v", tied, err)
 	}
-	if _, err := reciprocalRankFusion([]searchMatch{{Path: "invalid"}}, nil, 2); err == nil || coded(err).Code != "INTERNAL_ERROR" {
+	if _, _, err := reciprocalRankFusion([]searchMatch{{Path: "invalid"}}, nil, 2); err == nil || coded(err).Code != "INTERNAL_ERROR" {
 		t.Fatalf("RRF accepted a candidate without stable source identity: %v", err)
 	}
 }

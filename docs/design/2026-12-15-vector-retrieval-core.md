@@ -16,7 +16,7 @@ The stored passage key is path, Git blob OID, section byte start/end, and passag
 
 `semanticProfile` includes model name/revision, a SHA-256 artifact digest, preprocessing, dimension, float32 little-endian encoding, pooling, normalization and cosine metric. The canonical profile JSON is SHA-256 hashed and must match exactly for refresh and query. Vectors are checked for matching dimensions, finite elements, nonzero norm and declared normalization. Dimension is capped at 4096.
 
-One refresh is bounded to 10,000 passages, 24 MiB of passage text, 64 MiB of vector BLOBs and 2 KiB per passage. These are byte and count safeguards, not tokenizer limits. A single overlong line, exceeded bound, cancelled embedder or invalid output fails explicitly. No token-bound correctness is claimed; E must use a tokenizer validated for its selected model before enabling real text ingestion/query.
+One refresh is bounded to 10,000 passages, 24 MiB of passage text, 64 MiB of vector BLOBs and 2 KiB per passage. These passage and aggregate bounds are explicitly provisional safeguards, not selected capacity targets or tokenizer limits. A single overlong line, exceeded bound, cancelled embedder or invalid output fails explicitly. No token-bound correctness is claimed; E must use a tokenizer validated for its selected model before enabling real text ingestion/query.
 
 `refreshSemanticIndex(ctx, p, profile, embed, rebuild)` accepts one batch embedder `func(context.Context, []string) ([][]float32, error)`. It reads and parses the captured Git snapshot, then calls the embedder before taking SQLite's writer transaction. The transaction verifies the managed Markdown fingerprint again, replaces vectors and checkpoint together, and rolls back on any error. After publication it checks the current Git snapshot again and reports stale if the document tree advanced.
 
@@ -26,7 +26,7 @@ An unchanged fingerprint and profile skip embedding unless rebuild is true. Audi
 
 `searchSemantic(ctx, p, prefix, profile, queryVector, limit)` accepts a precomputed query vector. It filters the normalized project directory in SQLite before ranking, uses exact `vec_distance_cosine` over float32 BLOBs, returns sections ordered by distance then path/byte identity, and keeps the best passage per parent section. No ANN table, manual cosine ranking, calibration or fallback is used.
 
-`hybridSearch` reads current FTS and semantic state from one SQLite read transaction and the same pinned Git revision. Reciprocal-rank fusion uses section path/OID/byte identity, `1/(60+rank)`, one contribution per section per arm, and path/section-byte/OID tie breaks. When both arms find a section, the semantic passage remains the evidence while the FTS BM25 score and literal-anchor provenance are retained. Existing graph expansion runs after fusion, and its `searchResponse` can go to `assembleSearchContext`.
+`hybridSearch` reads current FTS and semantic state from one SQLite read transaction and the same pinned Git revision. Each arm supplies up to `min(2*requested limit, 100)` candidates before reciprocal-rank fusion, which returns the requested page. Fusion uses section path/OID/byte identity, `1/(60+rank)`, one contribution per section per arm, and path/section-byte/OID tie breaks. When both arms find a section, the semantic passage remains the evidence and the section-level FTS BM25 score is retained. FTS anchor and matched-term metadata are cleared from that result because they describe the lexical excerpt, which may be a different source span. `Truncated` reports either an incomplete arm or unique fused candidates discarded beyond the requested page. Existing graph expansion runs after fusion, and its `searchResponse` can go to `assembleSearchContext`.
 
 ## Workstream E seam
 
@@ -42,12 +42,13 @@ These are package-internal functions. They do not select a model, provision weig
 
 ## Verification and footprint
 
-Real Git and SQLite integration tests create commits and blobs in a temporary bare Git repository, publish/reopen the existing index, and exercise exact cosine ranking, path scope, source hydration, freshness, RRF, graph expansion, context assembly, rollback, cancellation and concurrent source changes. The test vectors are deterministic fixtures; they verify retrieval mechanics only and say nothing about embedding quality.
+Real Git and SQLite integration tests create commits and blobs in a temporary bare Git repository, publish/reopen the existing index, and exercise exact cosine ranking, path scope, source hydration, freshness, RRF, graph expansion, context assembly, rollback, cancellation and concurrent source changes. Hybrid regressions verify that a semantic excerpt does not inherit lexical provenance from a different excerpt in the same section and that a complete pair of arms still reports candidates discarded by the final fused page. The test vectors are deterministic fixtures; they verify retrieval mechanics only and say nothing about embedding quality.
 
-Verified with Go 1.27.5 on darwin/arm64:
+Verified with Go 1.27.5 on darwin/arm64, including the focused RRF correctness follow-up:
 
-- `go test ./...` — passed.
-- `CGO_ENABLED=0 go test ./internal/awl -run 'TestSemantic|TestSQLiteVectorCapability' -count=1` — passed.
+- `go test ./... -count=1` — passed; `internal/awl` completed in 271.753s.
+- `CGO_ENABLED=0 go test ./internal/awl -run 'TestSemantic|TestHybrid|TestSQLiteVectorCapability' -count=1` — passed.
+- `TestHybridSemanticPassageDoesNotInheritLexicalExcerptProvenance` and `TestHybridTruncatedIncludesCandidatesDiscardedAfterFusion` — passed.
 - CLI binary built from #39 baseline: 13,147,586 bytes; this branch: 13,596,274 bytes (+448,688 bytes, about 3.4%). The vec import is now linked into the shipped binary.
 
 No scale/latency or relevance benchmark was run. The bounded 10,000-passage limit and binary-size measurement are implementation safeguards/footprint observations, not evidence that the retrieval slice is production-ready.
