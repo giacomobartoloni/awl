@@ -105,6 +105,10 @@ jobs:
     defaults:
       run:
         working-directory: experiments/pure-go-embedding
+    env:
+      MODEL_DIR: .portability-model
+      BIN_DIR: .portability-bin
+      OUT_DIR: .portability-out
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -115,7 +119,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          model_dir="${{ runner.temp }}/awl-granite-model"
           base_url="https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/d0638e6c9b1f30388df3fd3187951b547c422883"
           files=(
             1_Pooling/config.json
@@ -130,34 +133,29 @@ jobs:
             tokenizer_config.json
           )
           for path in "${files[@]}"; do
-            dest="$model_dir/$path"
+            dest="$MODEL_DIR/$path"
             mkdir -p "$(dirname "$dest")"
             curl --fail --location --silent --show-error \
               --connect-timeout 20 --max-time 900 --retry 3 --retry-delay 5 \
               --max-filesize 400000000 \
               --output "$dest" "$base_url/$path"
           done
-          echo "MODEL_DIR=$model_dir" >> "$GITHUB_ENV"
       - name: Build SIMD, no-SIMD fallback, and cancellation-test binaries (network build phase only)
         shell: bash
         run: |
           set -euo pipefail
-          bin_dir="${{ runner.temp }}/awl-portability/bin"
-          out_dir="${{ runner.temp }}/awl-portability/out"
-          mkdir -p "$bin_dir" "$out_dir"
-          echo "BIN_DIR=$bin_dir" >> "$GITHUB_ENV"
-          echo "OUT_DIR=$out_dir" >> "$GITHUB_ENV"
+          mkdir -p "$BIN_DIR" "$OUT_DIR"
           ext=""
           if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
           go mod download
           env CGO_ENABLED=0 GOEXPERIMENT=simd \
-            go build -trimpath -ldflags '-s -w' -o "$bin_dir/tensor-parity-simd$ext" ./cmd/tensor-parity
+            go build -trimpath -ldflags '-s -w' -o "$BIN_DIR/tensor-parity-simd$ext" ./cmd/tensor-parity
           env -u GOEXPERIMENT CGO_ENABLED=0 \
-            go build -trimpath -ldflags '-s -w' -o "$bin_dir/tensor-parity-fallback$ext" ./cmd/tensor-parity
+            go build -trimpath -ldflags '-s -w' -o "$BIN_DIR/tensor-parity-fallback$ext" ./cmd/tensor-parity
           env CGO_ENABLED=0 GOEXPERIMENT=simd \
-            go test -c -o "$bin_dir/cancellation.test$ext" ./cmd/tensor-parity
-          go version -m "$bin_dir/tensor-parity-simd$ext" > "$out_dir/metadata-simd.txt"
-          go version -m "$bin_dir/tensor-parity-fallback$ext" > "$out_dir/metadata-fallback.txt"
+            go test -c -o "$BIN_DIR/cancellation.test$ext" ./cmd/tensor-parity
+          go version -m "$BIN_DIR/tensor-parity-simd$ext" > "$OUT_DIR/metadata-simd.txt"
+          go version -m "$BIN_DIR/tensor-parity-fallback$ext" > "$OUT_DIR/metadata-fallback.txt"
       - name: Run offline native tensor parity, fallback, and cancellation probes
         shell: bash
         env:
@@ -192,5 +190,5 @@ jobs:
         if: always()
         with:
           name: embedding-runtime-portability-native-${{ matrix.slug }}
-          path: ${{ runner.temp }}/awl-portability/out
+          path: experiments/pure-go-embedding/.portability-out
           if-no-files-found: warn

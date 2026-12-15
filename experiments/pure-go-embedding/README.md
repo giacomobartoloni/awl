@@ -95,3 +95,48 @@ Finally, the experimental runner passed the same `[16,12]` official ONNX `input_
 Hugot v0.9.1 calls `compute.NewWithConfig("go")`; `GOMLX_BACKEND` suffixes are not the effective configuration path for this adapter. Full build flags, source revisions, artifact hashes, upstream issue scope, run commands, CI statuses and report file locations are recorded in the linked AgentWorklog follow-up activity.
 
 The Go binary links macOS system libraries/frameworks (`libSystem`, `libresolv`, CoreFoundation, Security); it did not link ONNX Runtime or CUDA libraries. The ONNX reference has its own native `libonnxruntime` dependency. `go version -m` confirms the Go binary was built with `CGO_ENABLED=0`.
+
+## Native runtime portability verification (2026-12-15)
+
+This follow-up keeps the text-tokenizer gate negative and verifies only tensor-level Granite inference through the existing Hugot v0.9.1 / GoMLX Go backend. The runner still requires an explicitly provisioned pinned model directory and verifies every artifact hash from [`testdata/model-manifest.json`](testdata/model-manifest.json); it performs no model download during inference.
+
+Two official ONNX CPU reference tensor sidecars are committed for the portability suite:
+
+- [`testdata/reference-tensors-short.json`](testdata/reference-tensors-short.json), shape `[15,31]`, generated from [`testdata/cases.json`](testdata/cases.json).
+- [`testdata/reference-tensors-long-mixed.json`](testdata/reference-tensors-long-mixed.json), shape `[8,128]`, generated from [`testdata/cases-long-mixed.json`](testdata/cases-long-mixed.json), with active token lengths from 6 through 128 in one padded batch.
+
+Both sidecars retain the pinned Granite R2 97M revision `d0638e6c9b1f30388df3fd3187951b547c422883`, official ONNX Runtime `CPUExecutionProvider` embeddings, CLS pooling, L2 normalization, and `maximum_absolute_difference_from_saved_reference=0.0`. Regenerate them with the pinned Python reference environment and the existing scripts, for example:
+
+```sh
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+  uv run --project reference --offline python reference/reference.py \
+  --model-dir "$MODEL_DIR" --cases testdata/cases-long-mixed.json \
+  --output "$MODEL_DIR/reference-long-mixed.json"
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+  uv run --project reference --offline python reference/tensor_inputs.py \
+  --model-dir "$MODEL_DIR" --cases testdata/cases-long-mixed.json \
+  --reference "$MODEL_DIR/reference-long-mixed.json" \
+  --output testdata/reference-tensors-long-mixed.json
+```
+
+`cmd/tensor-parity` now performs the same numerical checks in Go so native CI can run without Python: `atol=rtol=1e-4`, cosine similarity `>= 0.99999`, rank tie epsilon `1e-4`, unit-norm tolerance `1e-5`, and non-tied similarity ordering. It also records runtime OS/architecture, build metadata, backend description and active architectures, binary format and imported libraries, offline environment flags, cold model load, artifact verification time, first-batch inference time, total process time, peak RSS, and Go heap statistics. Optional `-verify-goos`, `-verify-goarch`, and `-verify-simd` flags make native platform expectations explicit without assuming universal SIMD activation.
+
+[`.github/workflows/embedding-runtime-portability.yml`](../../.github/workflows/embedding-runtime-portability.yml) separates compile-time evidence from native execution. The cross-compile job builds all supported release targets from `.goreleaser.yaml` (`darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`, `windows/amd64`) with `CGO_ENABLED=0` and `GOEXPERIMENT=simd`, capturing `go version -m` metadata; it does not run those binaries. The native matrix runs on real hosted runners for the same five targets: it explicitly downloads the bounded public pinned model files during the provisioning/build phase, builds the SIMD and no-SIMD fallback binaries, then disables network access (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`, `GOPROXY=off`, `GOSUMDB=off`, and an unreachable localhost proxy) for inference, feature-disabled fallback, and cancellation probes. Results and metadata are uploaded as artifacts; native runner evidence is recorded in the linked AgentWorklog activity rather than claimed from cross-compilation.
+
+### Local darwin/arm64 evidence
+
+Measured on the same Apple M4 host (Darwin 27.2.0, arm64, 10 logical CPUs) with Go 1.27.5, `CGO_ENABLED=0`, the pinned local model directory, and offline/proxy-blocked inference. The `GOEXPERIMENT=simd` build was compared with a runtime-feature-disabled variant (`GOMLX_GO_SIMD_NEON=0`, `GOMLX_GO_SIMD_SVE=0`, `GOMLX_GO_SIMD_SME=0`, `GOMLX_GO_SIMD_AVX2=0`, `GOMLX_GO_SIMD_AVX512=0`) and with the default no-SIMD fallback build.
+
+| Build | Fixture shape | Active architectures | Load | First batch | Total | Peak RSS | Max abs error | Min cosine | Ordering checks |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `GOEXPERIMENT=simd` | `[15,31]` | `darwin/arm64 SIMD NEON SME` | 0.414 s | 92.3 ms | 0.668 s | 1.493 GB | 2.68e-7 | 0.99999999999865 | 1,363 / 0 flips |
+| `GOEXPERIMENT=simd` | `[8,128]` | `darwin/arm64 SIMD NEON SME` | 0.414 s | 108.2 ms | 0.675 s | 1.493 GB | 1.79e-7 | 0.99999999999978 | 162 / 0 flips |
+| `GOEXPERIMENT=simd`, specialized features disabled | `[15,31]` | `darwin/arm64 SIMD` | 0.405 s | 414.5 ms | 0.973 s | 1.493 GB | 3.58e-7 | 0.99999999999923 | 1,363 / 0 flips |
+| No `GOEXPERIMENT` fallback | `[15,31]` | `darwin/arm64` | 0.401 s | 430.8 ms | 0.987 s | 1.492 GB | 4.17e-7 | 0.99999999999925 | 1,363 / 0 flips |
+| No `GOEXPERIMENT` fallback | `[8,128]` | `darwin/arm64` | 0.415 s | 893.6 ms | 1.463 s | 1.491 GB | 3.91e-7 | 0.99999999999960 | 162 / 0 flips |
+
+Build metadata reported `go1.27.5-X:simd` with `GOEXPERIMENT=simd` for the SIMD binary and `go1.27.5` for the fallback binary; both reported `CGO_ENABLED=0`. The darwin Mach-O imports only system libraries/frameworks (`libSystem`, `libresolv`, CoreFoundation, Security) and no ONNX Runtime or CUDA libraries. Every parity run succeeded offline with the committed fixtures.
+
+Cancellation semantics were measured with `cmd/tensor-parity/cancellation_test.go` using the same reference tensors and long input shape `[8,128]`. A pre-canceled context was rejected in 0.001 ms. A 16.2 ms deadline and an explicit cancel fired during inference both returned the correct context error, but only after the synchronous GoMLX execution completed: 64.4 ms and 65.3 ms respectively, about 48-49 ms after the requested cancellation point (warm baseline 64.8 ms). The GoMLX/Hugot path is therefore not preemptible mid-inference in this version; callers can reject before starting and observe cancellation only at the execution boundary.
+
+The negative text-tokenizer result above remains unchanged: these portability checks validate shared official input tensors and numerical inference only, not raw-text equivalence.
