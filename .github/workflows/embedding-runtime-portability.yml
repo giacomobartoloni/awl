@@ -1,0 +1,215 @@
+name: Embedding runtime portability (experiment)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/embedding-runtime-portability.yml
+      - experiments/pure-go-embedding/cmd/tensor-parity/**
+      - experiments/pure-go-embedding/go.mod
+      - experiments/pure-go-embedding/go.sum
+      - experiments/pure-go-embedding/reference/**
+      - experiments/pure-go-embedding/testdata/**
+      - experiments/pure-go-embedding/README.md
+  push:
+    branches:
+      - spike/embedding-runtime-portability
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cross-compile:
+    name: Cross-compile supported release targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: experiments/pure-go-embedding
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: experiments/pure-go-embedding/go.mod
+          cache: false
+      - name: Resolve pinned modules (network build phase only)
+        run: go mod download
+      - name: Verify formatting, vet, and unit tests offline
+        run: |
+          unformatted="$(gofmt -l cmd)"
+          test -z "$unformatted" || { printf "Unformatted Go files:\n%s\n" "$unformatted"; exit 1; }
+          CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOEXPERIMENT=simd go vet ./...
+          CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOEXPERIMENT=simd go test ./... -count=1
+      - name: Cross-compile with build metadata capture (not execution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out_dir="$RUNNER_TEMP/portability-cross"
+          mkdir -p "$out_dir"
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            ext=""
+            if [ "$goos" = "windows" ]; then ext=".exe"; fi
+            binary="$out_dir/tensor-parity-$goos-$goarch$ext"
+            env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOEXPERIMENT=simd \
+              GOPROXY=off GOSUMDB=off \
+              go build -trimpath -ldflags '-s -w' -o "$binary" ./cmd/tensor-parity
+            metadata="$out_dir/metadata-$goos-$goarch.txt"
+            go version -m "$binary" > "$metadata"
+            grep -q $'build\tCGO_ENABLED=0' "$metadata"
+            grep -q $'build\tGOEXPERIMENT=simd' "$metadata"
+            grep -q $'build\tGOOS='"$goos" "$metadata"
+            grep -q $'build\tGOARCH='"$goarch" "$metadata"
+            file "$binary" >> "$metadata"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embedding-runtime-portability-cross-metadata
+          path: ${{ runner.temp }}/portability-cross
+          if-no-files-found: error
+
+  native-runtime:
+    name: Native runtime (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux/amd64
+            goos: linux
+            goarch: amd64
+            slug: linux-amd64
+          - os: ubuntu-24.04-arm
+            platform: linux/arm64
+            goos: linux
+            goarch: arm64
+            slug: linux-arm64
+          - os: windows-latest
+            platform: windows/amd64
+            goos: windows
+            goarch: amd64
+            slug: windows-amd64
+          - os: macos-15-intel
+            platform: darwin/amd64
+            goos: darwin
+            goarch: amd64
+            slug: darwin-amd64
+          - os: macos-15
+            platform: darwin/arm64
+            goos: darwin
+            goarch: arm64
+            slug: darwin-arm64
+    defaults:
+      run:
+        working-directory: experiments/pure-go-embedding
+    env:
+      MODEL_DIR: portability-model
+      BIN_DIR: portability-bin
+      OUT_DIR: portability-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: experiments/pure-go-embedding/go.mod
+          cache: false
+      - name: Provision pinned public Granite model (explicit bounded download)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/d0638e6c9b1f30388df3fd3187951b547c422883"
+          files=(
+            1_Pooling/config.json
+            LICENSE
+            config.json
+            config_sentence_transformers.json
+            modules.json
+            onnx/model.onnx
+            sentence_bert_config.json
+            special_tokens_map.json
+            tokenizer.json
+            tokenizer_config.json
+          )
+          for path in "${files[@]}"; do
+            dest="$MODEL_DIR/$path"
+            mkdir -p "$(dirname "$dest")"
+            curl --fail --location --silent --show-error \
+              --connect-timeout 20 --max-time 900 --retry 3 --retry-delay 5 \
+              --max-filesize 400000000 \
+              --output "$dest" "$base_url/$path"
+          done
+      - name: Build SIMD, no-SIMD fallback, and cancellation-test binaries (network build phase only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$BIN_DIR" "$OUT_DIR"
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          go mod download
+          env CGO_ENABLED=0 GOEXPERIMENT=simd \
+            go build -trimpath -ldflags '-s -w' -o "$BIN_DIR/tensor-parity-simd$ext" ./cmd/tensor-parity
+          env -u GOEXPERIMENT CGO_ENABLED=0 \
+            go build -trimpath -ldflags '-s -w' -o "$BIN_DIR/tensor-parity-fallback$ext" ./cmd/tensor-parity
+          env CGO_ENABLED=0 GOEXPERIMENT=simd \
+            go test -c -o "$BIN_DIR/cancellation.test$ext" ./cmd/tensor-parity
+          go version -m "$BIN_DIR/tensor-parity-simd$ext" > "$OUT_DIR/metadata-simd.txt"
+          go version -m "$BIN_DIR/tensor-parity-fallback$ext" > "$OUT_DIR/metadata-fallback.txt"
+      - name: Run offline native tensor parity, fallback, and cancellation probes
+        shell: bash
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+          HF_DATASETS_OFFLINE: '1'
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+          http_proxy: 'http://127.0.0.1:9'
+          https_proxy: 'http://127.0.0.1:9'
+          NO_PROXY: ''
+        run: |
+          set -Eeuo pipefail
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          simd="$BIN_DIR/tensor-parity-simd$ext"
+          fallback="$BIN_DIR/tensor-parity-fallback$ext"
+          cancellation_test="$BIN_DIR/cancellation.test$ext"
+          common=(-model-dir "$MODEL_DIR" -manifest testdata/model-manifest.json -verify-goos "${{ matrix.goos }}" -verify-goarch "${{ matrix.goarch }}")
+          log="$OUT_DIR/run.log"
+          : > "$log"
+          run_logged() {
+            printf '+ %s\n' "$*" >> "$log"
+            "$@" >> "$log" 2>&1
+          }
+          trap 'status=$?; echo "::error::native runtime probe failed with exit code $status"; tail -n 40 "$log" | while IFS= read -r line; do echo "::error::$line"; done' ERR
+          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-short.json" -summary-output "$OUT_DIR/summary-simd-short.json" -verify-simd enabled
+          run_logged "$simd" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/simd-long-mixed.json" -summary-output "$OUT_DIR/summary-simd-long-mixed.json" -verify-simd enabled
+          run_logged env GOMLX_GO_SIMD_NEON=0 GOMLX_GO_SIMD_SVE=0 GOMLX_GO_SIMD_SME=0 GOMLX_GO_SIMD_AVX2=0 GOMLX_GO_SIMD_AVX512=0 \
+            "$simd" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/simd-features-disabled-short.json" -summary-output "$OUT_DIR/summary-simd-features-disabled-short.json" -verify-simd enabled
+          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-short.json -output "$OUT_DIR/fallback-short.json" -summary-output "$OUT_DIR/summary-fallback-short.json" -verify-simd disabled
+          run_logged "$fallback" "${common[@]}" -inputs testdata/reference-tensors-long-mixed.json -output "$OUT_DIR/fallback-long-mixed.json" -summary-output "$OUT_DIR/summary-fallback-long-mixed.json" -verify-simd disabled
+          run_logged env AWL_TENSOR_MODEL_DIR="$MODEL_DIR" \
+            AWL_TENSOR_INPUTS=testdata/reference-tensors-short.json \
+            AWL_TENSOR_LONG_INPUTS=testdata/reference-tensors-long-mixed.json \
+            AWL_CANCELLATION_REPORT="$OUT_DIR/cancellation.json" \
+            "$cancellation_test" -test.v -test.run '^TestRunTensorsCancellation$' -test.count=1
+          trap - ERR
+          cat "$log"
+      - name: Publish concise native summaries as annotations
+        if: always()
+        shell: bash
+        run: |
+          for summary in "$OUT_DIR"/summary-*.json; do
+            [ -f "$summary" ] || continue
+            label="$(basename "$summary" .json)"
+            echo "::notice title=portability ${{ matrix.platform }} $label::$(cat "$summary")"
+          done
+          if [ -f "$OUT_DIR/cancellation.json" ]; then
+            echo "::notice title=portability ${{ matrix.platform }} cancellation::$(tr -d '\n' < "$OUT_DIR/cancellation.json")"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embedding-runtime-portability-native-${{ matrix.slug }}
+          path: experiments/pure-go-embedding/portability-out
+          if-no-files-found: warn

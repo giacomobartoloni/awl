@@ -1,0 +1,34 @@
+[
+  {
+    "id": "mixed-whitespace-short",
+    "text": "Token  word"
+  },
+  {
+    "id": "mixed-unicode-query",
+    "text": "Ricerca semantica: café, città, 東京, emoji 🧠."
+  },
+  {
+    "id": "mixed-code-passage",
+    "text": "func verifyRevision(path string, oid string) error { return verifyGitObject(path, oid) }"
+  },
+  {
+    "id": "mixed-token-repeat-29",
+    "text": "token token token token token token token token token token token token token token token token token token token token token token token token token token token token token "
+  },
+  {
+    "id": "mixed-token-repeat-60",
+    "text": "token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token "
+  },
+  {
+    "id": "mixed-token-repeat-92",
+    "text": "token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token "
+  },
+  {
+    "id": "mixed-token-repeat-124",
+    "text": "token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token "
+  },
+  {
+    "id": "mixed-token-repeat-125",
+    "text": "token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token token "
+  }
+]
