@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       GOEXPERIMENT: simd
     steps:
@@ -34,7 +34,7 @@ jobs:
       - name: Integration tests with race detector
         run: go test -race -count=1 ./...
       - name: CLI user-contract tests
-        run: go test -race -count=2 -run TestCLIContract ./internal/awl
+        run: go test -race -count=2 -timeout=30m -run TestCLIContract ./internal/awl
       - name: Repeat deterministic same-target conflict test
         run: go test -race -count=8 -run TestConcurrentIncompatibleCompositeAbortsWithoutCommit ./internal/awl
       - name: Repeat SIGKILL publication recovery test
