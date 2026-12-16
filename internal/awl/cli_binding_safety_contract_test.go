@@ -106,4 +106,9 @@ func TestCLIContractCanonicalConfigDirectoryCannotBeSymlink(t *testing.T) {
 	if rc == 0 || !bytes.Contains(out, []byte("UNSAFE_PATH")) {
 		t.Fatalf("symlinked configuration directory accepted: %d %s", rc, out)
 	}
+	// init's preflight must not read through the symlinked directory either.
+	rc, out, _ = c.call(nil, "init", "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("UNSAFE_PATH")) {
+		t.Fatalf("init preflight followed a symlinked configuration directory: %d %s", rc, out)
+	}
 }

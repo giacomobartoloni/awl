@@ -243,21 +243,13 @@ func resolveBinding(explicit string) (project, error) {
 
 // readLegacyProject reads the optional source-worktree declaration. A missing
 // file is not an error, and neither init nor resolution ever creates it.
+// The ordinary-file check is owned by readConfigFile; a missing file is the
+// only case this wrapper treats as absent rather than as an error.
 func readLegacyProject(path string) (binding, bool, error) {
-	st, e := os.Lstat(path)
+	slug, remote, branch, e := parseSharedTarget(path)
 	if os.IsNotExist(e) {
 		return binding{}, false, nil
 	}
-	if e != nil {
-		return binding{}, false, e
-	}
-	if st.Mode()&os.ModeSymlink != 0 {
-		return binding{}, false, fail("UNSAFE_PATH", "source project configuration cannot be a symlink")
-	}
-	if !st.Mode().IsRegular() {
-		return binding{}, false, fail("UNSAFE_PATH", "source project configuration is not an ordinary file")
-	}
-	slug, remote, branch, e := parseSharedTarget(path)
 	if e != nil {
 		return binding{}, false, e
 	}

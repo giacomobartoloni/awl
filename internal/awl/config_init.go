@@ -130,6 +130,14 @@ func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit strin
 	configDir := filepath.Join(common, "awl")
 	localPath := filepath.Join(configDir, "local.yaml")
 
+	// A configuration directory that already exists must be a real directory
+	// before any preflight reads through it. An absent directory is fine: the
+	// locked section below creates it only after validation succeeds.
+	if st, err := os.Lstat(configDir); err == nil && (st.Mode()&os.ModeSymlink != 0 || !st.IsDir()) {
+		return project{}, fail("UNSAFE_PATH", "configuration directory is not an ordinary directory")
+	} else if err != nil && !os.IsNotExist(err) {
+		return project{}, err
+	}
 	// Preflight rejects requests that are already invalid against the current
 	// configuration before init creates its lock file. The result is discarded:
 	// every value that decides the outcome is re-read under init.lock below.
