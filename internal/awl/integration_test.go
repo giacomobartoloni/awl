@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -533,12 +532,8 @@ func TestReinitReReadsBindingUnderLock(t *testing.T) {
 		t.Fatalf("initial setup: %+v", first)
 	}
 	localPath := filepath.Join(c.Source, ".git", "awl", "local.yaml")
-	lock := filepath.Join(c.Source, ".git", "awl", "init.lock")
-	file, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0600)
+	unlock, err := flock(filepath.Join(c.Source, ".git", "awl", "init.lock"))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatalf("lock init.lock: %v", err)
 	}
 	type outcome struct {
@@ -556,21 +551,21 @@ func TestReinitReReadsBindingUnderLock(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	select {
 	case r := <-done:
+		unlock()
 		t.Fatalf("reinit finished without holding init.lock: %d %s", r.code, r.out)
 	default:
 	}
 	before, err := parseLocal(localPath)
 	if err != nil {
+		unlock()
 		t.Fatal(err)
 	}
 	updated := []byte("schema: 1\nbinding:\n  slug: demo\n  remote: git@example.invalid:racy.git\nstorage:\n  localRepo: " + before.LocalRepo + "\n")
 	if err := os.WriteFile(localPath, updated, 0600); err != nil {
+		unlock()
 		t.Fatal(err)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_UN); err != nil {
-		t.Fatal(err)
-	}
-	file.Close()
+	unlock()
 	r := <-done
 	if r.code != 0 || !bytes.Contains(r.out, []byte(`"status":"initialized"`)) {
 		t.Fatalf("reinit rejected or failed: %d %s", r.code, r.out)
