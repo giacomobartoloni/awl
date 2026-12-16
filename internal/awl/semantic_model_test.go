@@ -42,7 +42,6 @@ func TestGraniteSemanticModelRequiresAvailablePinnedArtifacts(t *testing.T) {
 	}
 }
 
-
 func TestDownloadPinnedSemanticModelFetchesAndReusesVerifiedCache(t *testing.T) {
 	cacheRoot := t.TempDir()
 	payload := []byte("small pinned model fixture")

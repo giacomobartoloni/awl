@@ -19,7 +19,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	limit := fs.Int("limit", 20, "maximum returned matches")
 	semantic := fs.Bool("semantic", false, "use the pinned Granite semantic index with one query")
 	hybrid := fs.Bool("hybrid", false, "combine lexical and semantic rankings with one query")
-	modelDir := fs.String("model-dir", "", "local pinned Granite model directory (optional; otherwise use the Hugging Face cache)")
+	modelDir := fs.String("model-dir", "", "local pinned Granite model directory (optional; otherwise download to the AWL user cache)")
 	sections := fs.Bool("sections", false, "return heading-aware source passages")
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
 	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")

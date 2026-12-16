@@ -42,8 +42,8 @@ const (
 var graniteManifestBytes []byte
 
 type graniteArtifactManifest struct {
-	ModelID  string            `json:"model_id"`
-	Revision string            `json:"revision"`
+	ModelID  string                  `json:"model_id"`
+	Revision string                  `json:"revision"`
 	Files    []semanticModelArtifact `json:"files"`
 }
 
@@ -335,7 +335,7 @@ func semanticModelHTTPClient() *http.Client {
 			if len(via) >= 10 {
 				return errors.New("too many Hugging Face redirects")
 			}
-			if !secureModelDownloadURL(req.URL) {
+			if req.URL.Scheme != "https" || req.URL.Hostname() == "" || req.URL.User != nil {
 				return errors.New("refusing a non-HTTPS Hugging Face redirect")
 			}
 			req.Header.Del("Authorization")
@@ -394,6 +394,10 @@ func downloadPinnedSemanticArtifact(ctx context.Context, client *http.Client, en
 		_ = file.Close()
 		return 0, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("model artifact %q has SHA-256 %s; expected %s", artifact.Path, actual, artifact.SHA256))
 	}
+	if err := ctx.Err(); err != nil {
+		_ = file.Close()
+		return 0, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("pinned semantic model provisioning was canceled or timed out: %v", err))
+	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
 		return 0, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("sync temporary model artifact %q: %v", artifact.Path, err))
@@ -431,6 +435,9 @@ func cachedSemanticArtifact(ctx context.Context, path string, artifact semanticM
 	}
 	if !info.Mode().IsRegular() {
 		return false, 0, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("cached model artifact %q is not a regular file", artifact.Path))
+	}
+	if info.Size() > maxSemanticModelArtifactBytes {
+		return false, 0, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("cached model artifact %q exceeds the 1 GiB provisioning limit", artifact.Path))
 	}
 
 	file, err := os.Open(path)

@@ -128,6 +128,7 @@ New search acceptance candidates (2026-11-04; **not executed**):
 | AC-17 | Search offline after initial local index/model setup. | Supported modes work without unannounced remote access; a complete verified Granite cache or explicit local model directory supports semantic/hybrid use, and an unavailable model is reported explicitly. |
 | AC-18 | Attempt a query that filters by arbitrary YAML-frontmatter fields. | Structured metadata filtering is clearly unsupported in the initial search contract, never silently ignored. |
 | AC-19 | Index legacy Markdown with YAML frontmatter and existing Obsidian links. | Source documents are not rewritten, normalized, or migrated by indexing. |
+| AC-34 | Invoke lexical search, semantic search, hybrid search, or semantic index refresh with no **--model-dir**, including an offline cache miss. | Lexical modes remain network-independent. An explicit semantic or hybrid operation downloads only the pinned Granite manifest files when online and absent from cache, verifies their SHA-256 values before load, reuses a complete verified cache offline, and reports **SEMANTIC_MODEL_UNAVAILABLE** without network access on an offline cache miss. |
 
 Configuration acceptance candidates (2026-11-04; **not implemented or tested in awl**):
 
@@ -180,8 +181,6 @@ Acceptance additions (proposed; no implementation tests):
 | ASYNC-AC-04 | Locally complete an audit-only commit with the same document tree | Remote sync may remain pending; content reindexing need not recur solely because the commit SHA changed |
 | ASYNC-AC-05 | End the CLI process without invoking sync or index refresh | Neither operation is falsely reported as running or completed; later invocation can determine needed work |
 | ASYNC-AC-06 | Two agents invoke the same sync/refresh concurrently | Operations are safely serialized or coalesced per project; no corruption and no false completed status |
-
-| AC-34 | Invoke lexical search, semantic search, hybrid search, or semantic index refresh with no **--model-dir**, including an offline cache miss. | Lexical modes remain network-independent. An explicit semantic or hybrid operation downloads only the pinned Granite manifest files when online and absent from cache, verifies their SHA-256 values before load, reuses a complete verified cache offline, and reports **SEMANTIC_MODEL_UNAVAILABLE** without network access on an offline cache miss. |
 
 ## 7. Architectural evaluation and open requirements
 

@@ -1,6 +1,6 @@
 # Lazy Granite model provisioning
 
-Status: implementation in draft PR, stacked on draft PR #43. Not merged or released.
+Status: implemented in draft PR #46, stacked on draft PR #43. Not merged or released.
 
 ## Decision
 
