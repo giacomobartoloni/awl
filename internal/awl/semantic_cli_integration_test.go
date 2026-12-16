@@ -76,7 +76,23 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 
 	c := fixture(t)
 	c.init(t)
+	configHome := t.TempDir()
 	cacheRoot := t.TempDir()
+	t.Setenv("HOME", configHome)
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("AppData", configHome)
+	userConfigHome, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(userConfigHome, "awl", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := "schema: 1\nmodels:\n  cacheDir: " + cacheRoot + "\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	seedSemanticModelCache(t, sourceModelDir, cacheRoot)
 	c.mustCall(t, []byte("# Restore the note index\n\nReplay the SQLite journal to rebuild a consistent local note index after an interrupted write.\n"), "create", "Notes/recovery.md", "--json")
 	c.mustCall(t, []byte("# Export a backup\n\nSave the completed notes as Markdown in a dated external backup.\n"), "create", "Notes/backup.md", "--json")
@@ -99,10 +115,11 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 		"HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_DATASETS_OFFLINE=1",
 		"GOPROXY=off", "GOSUMDB=off", "http_proxy=http://127.0.0.1:9",
 		"https_proxy=http://127.0.0.1:9", "NO_PROXY=",
+		"HOME=" + configHome,
 		"XDG_CACHE_HOME=" + cacheRoot,
 		"LocalAppData=" + cacheRoot,
-		"XDG_CONFIG_HOME=" + cacheRoot,
-		"AppData=" + cacheRoot,
+		"XDG_CONFIG_HOME=" + configHome,
+		"AppData=" + configHome,
 	}
 	code, out, stderr = c.callWithEnv(offline, nil, "index", "--refresh", "--semantic", "--json")
 	if code != 0 {
@@ -139,7 +156,7 @@ func seedSemanticModelCache(t *testing.T, sourceDir, cacheHome string) {
 	if err := json.Unmarshal(graniteManifestBytes, &manifest); err != nil {
 		t.Fatalf("decode embedded semantic model manifest: %v", err)
 	}
-	snapshotDir := filepath.Join(cacheHome, "awl", "models", filepath.FromSlash(manifest.ModelID), manifest.Revision)
+	snapshotDir := filepath.Join(cacheHome, filepath.FromSlash(manifest.ModelID), manifest.Revision)
 	for _, artifact := range manifest.Files {
 		sourcePath := filepath.Join(sourceDir, filepath.FromSlash(artifact.Path))
 		destination := filepath.Join(snapshotDir, filepath.FromSlash(artifact.Path))
