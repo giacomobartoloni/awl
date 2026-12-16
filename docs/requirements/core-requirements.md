@@ -1,8 +1,8 @@
 # AgentWorklog CLI — Core Requirements (Proposed Revision)
 
-**Status:** draft; review required; owner-selected Git hub-and-spoke topology.  
-**Date:** 2026-10-23.  
-**Product:** AgentWorklog CLI (awl), distinct from the existing AgentWorklog Markdown conventions.  
+**Status:** draft; review required; owner-selected Git hub-and-spoke topology.
+**Date:** 2026-10-23.
+**Product:** AgentWorklog CLI (awl), distinct from the existing AgentWorklog Markdown conventions.
 **Provenance:** Consolidates the working vault draft at AgentWorklog/awl/Specs/2026-10-23-core-requirements-spec.md and the follow-up product discussion. This is a proposed replacement baseline, not an approved specification and not an implemented feature.
 
 ## 1. Purpose
@@ -125,10 +125,10 @@ New search acceptance candidates (2026-11-04; **not executed**):
 | --- | --- | --- |
 | AC-15 | Search documents in a locally initialized project with an exact phrase and a conceptual paraphrase. | Lexical and semantic/hybrid modes are addressable and return grounded project-relative document references. |
 | AC-16 | Modify a document through awl while an index already exists. | Results and index status distinguish current content from pending/stale indexing and support repair/rebuild. |
-| AC-17 | Search offline after initial local index/model setup. | Supported modes work without unannounced remote access; a complete verified Granite cache or explicit local model directory supports semantic/hybrid use, and an unavailable model is reported explicitly. |
+| AC-17 | Search offline after initial local index/model setup. | Supported modes work without unannounced remote access; a complete verified Granite cache supports semantic/hybrid use, and an unavailable model is reported explicitly. |
 | AC-18 | Attempt a query that filters by arbitrary YAML-frontmatter fields. | Structured metadata filtering is clearly unsupported in the initial search contract, never silently ignored. |
 | AC-19 | Index legacy Markdown with YAML frontmatter and existing Obsidian links. | Source documents are not rewritten, normalized, or migrated by indexing. |
-| AC-34 | Invoke lexical search, semantic search, hybrid search, or semantic index refresh with no **--model-dir**, including an offline cache miss. | Lexical modes remain network-independent. An explicit semantic or hybrid operation downloads only the pinned Granite manifest files when online and absent from cache, verifies their SHA-256 values before load, reuses a complete verified cache offline, and reports **SEMANTIC_MODEL_UNAVAILABLE** without network access on an offline cache miss. |
+| AC-34 | Invoke lexical search, semantic search, hybrid search, or semantic index refresh when the pinned snapshot is absent. | Lexical modes remain network-independent. An explicit semantic or hybrid operation downloads only the pinned Granite manifest files when online and absent from cache, verifies their SHA-256 values before load, reuses a complete verified cache offline, and reports **SEMANTIC_MODEL_UNAVAILABLE** without network access on an offline cache miss. |
 
 Configuration acceptance candidates (2026-11-04; **not implemented or tested in awl**):
 
@@ -146,6 +146,7 @@ Configuration acceptance candidates (2026-11-04; **not implemented or tested in 
 | AC-29 | A CLI operation fails or partially succeeds. | An agent can distinguish the outcome using documented process exit status and structured diagnostics, without scraping Git stderr; local persistence and remote publication are reported independently. |
 | AC-30 | Initialize and operate an already initialized project whose source worktree contains no `.awl/` directory, on a clean checkout and in every linked worktree. | awl resolves the canonical binding without creating source files or ignore rules; the source working tree stays byte-identical. |
 | AC-31 | A present legacy `.awl/project.yaml` disagrees with the canonical binding or is malformed. | awl fails closed with `PROJECT_CONFLICT` or an invalid-configuration error before any write. |
+| AC-35 | Set `models.cacheDir` in the AWL user configuration. | Semantic operations use that absolute directory as the shared model-cache root. When the setting is absent, AWL uses the platform user cache default. Invalid configuration fails before model network access. |
 
 Request-level concurrency acceptance candidates (2026-11-06; owner-confirmed behavior, **not implemented or tested**):
 

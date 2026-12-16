@@ -31,14 +31,11 @@ func TestGraniteSemanticProfilePinsValidatedArtifacts(t *testing.T) {
 	}
 }
 
-func TestGraniteSemanticModelRequiresAvailablePinnedArtifacts(t *testing.T) {
+func TestGraniteSemanticModelRequiresAvailableCacheSnapshot(t *testing.T) {
 	setSemanticModelTestCache(t)
 	t.Setenv("HF_HUB_OFFLINE", "1")
-	if _, err := openGraniteSemanticModel(context.Background(), ""); err == nil || coded(err).Code != "SEMANTIC_MODEL_UNAVAILABLE" {
-		t.Fatalf("semantic model opened without a local directory or complete offline cache: %v", err)
-	}
-	if _, err := verifyGraniteArtifacts(context.Background(), t.TempDir()); err == nil || coded(err).Code != "SEMANTIC_MODEL_UNAVAILABLE" {
-		t.Fatalf("unprovisioned directory was accepted: %v", err)
+	if _, err := openGraniteSemanticModel(context.Background()); err == nil || coded(err).Code != "SEMANTIC_MODEL_UNAVAILABLE" {
+		t.Fatalf("semantic model opened without a complete offline cache: %v", err)
 	}
 }
 
@@ -120,9 +117,7 @@ func TestDownloadGraniteModelHonorsOfflineCacheMiss(t *testing.T) {
 func setSemanticModelTestCache(t *testing.T) {
 	t.Helper()
 	cacheRoot := t.TempDir()
-	t.Setenv("HOME", cacheRoot)
-	t.Setenv("XDG_CACHE_HOME", cacheRoot)
-	t.Setenv("LocalAppData", cacheRoot)
+	setSemanticModelUserDirectories(t, cacheRoot, cacheRoot)
 }
 
 func TestSemanticCLIRequiresExplicitOptInContract(t *testing.T) {
@@ -130,6 +125,7 @@ func TestSemanticCLIRequiresExplicitOptInContract(t *testing.T) {
 		{"search", "--query", "offline notes", "--semantic", "--fts5", "--json"},
 		{"search", "--query", "offline notes", "--hybrid", "--sections", "--json"},
 		{"index", "--semantic", "--json"},
+		{"search", "--query", "offline notes", "--semantic", "--model-dir", "unused"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := Run(args, nil, &stdout, &stderr); code == 0 || !strings.Contains(stdout.String(), `"code":"USAGE"`) {

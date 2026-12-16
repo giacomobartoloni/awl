@@ -2,6 +2,7 @@ package awl
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,7 @@ func TestCLIContractLexicalSearchNeedsNoModelProvisioning(t *testing.T) {
 	}
 }
 
-func TestSemanticCLIReportsOfflineCacheMissWithoutModelDir(t *testing.T) {
+func TestSemanticCLIReportsOfflineCacheMiss(t *testing.T) {
 	c := fixture(t)
 	c.init(t)
 	cacheRoot := t.TempDir()
@@ -46,6 +47,8 @@ func TestSemanticCLIReportsOfflineCacheMissWithoutModelDir(t *testing.T) {
 		"HF_HUB_OFFLINE=1",
 		"HOME=" + cacheRoot,
 		"XDG_CACHE_HOME=" + cacheRoot,
+		"XDG_CONFIG_HOME=" + cacheRoot,
+		"AppData=" + cacheRoot,
 		"LocalAppData=" + cacheRoot,
 	}
 
@@ -56,28 +59,29 @@ func TestSemanticCLIReportsOfflineCacheMissWithoutModelDir(t *testing.T) {
 		code, out, stderr := c.callWithEnv(offline, nil, args...)
 		if code == 0 || stderr != "" || !strings.Contains(string(out), `"code":"SEMANTIC_MODEL_UNAVAILABLE"`) ||
 			!strings.Contains(string(out), "HF_HUB_OFFLINE=1") {
-			t.Fatalf("semantic command without --model-dir should fail clearly when offline cache is empty: args=%q exit=%d output=%q stderr=%q", args, code, out, stderr)
+			t.Fatalf("semantic command should fail clearly when offline cache is empty: args=%q exit=%d output=%q stderr=%q", args, code, out, stderr)
 		}
 	}
 }
 
 func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
-	modelDir := os.Getenv("AWL_TEST_SEMANTIC_MODEL_DIR")
-	if modelDir == "" {
+	sourceModelDir := os.Getenv("AWL_TEST_SEMANTIC_MODEL_DIR")
+	if sourceModelDir == "" {
 		t.Skip("set AWL_TEST_SEMANTIC_MODEL_DIR to run the native semantic CLI integration")
 	}
-	modelDir, err := filepath.Abs(modelDir)
+	sourceModelDir, err := filepath.Abs(sourceModelDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	c := fixture(t)
 	c.init(t)
+	cacheRoot := t.TempDir()
+	seedSemanticModelCache(t, sourceModelDir, cacheRoot)
 	c.mustCall(t, []byte("# Restore the note index\n\nReplay the SQLite journal to rebuild a consistent local note index after an interrupted write.\n"), "create", "Notes/recovery.md", "--json")
 	c.mustCall(t, []byte("# Export a backup\n\nSave the completed notes as Markdown in a dated external backup.\n"), "create", "Notes/backup.md", "--json")
 
-	// These lexical commands run without --model-dir; the model is opened only
-	// by the explicit semantic index and hybrid query commands below.
+	// Lexical commands stay model-independent. Semantic commands use the preseeded cache.
 	code, out, stderr := c.call(nil, "index", "--refresh", "--json")
 	var lexical indexStatus
 	if code != 0 || stderr != "" || json.Unmarshal(out, &lexical) != nil || lexical.Status != "current" {
@@ -95,10 +99,14 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 		"HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_DATASETS_OFFLINE=1",
 		"GOPROXY=off", "GOSUMDB=off", "http_proxy=http://127.0.0.1:9",
 		"https_proxy=http://127.0.0.1:9", "NO_PROXY=",
+		"XDG_CACHE_HOME=" + cacheRoot,
+		"LocalAppData=" + cacheRoot,
+		"XDG_CONFIG_HOME=" + cacheRoot,
+		"AppData=" + cacheRoot,
 	}
-	code, out, stderr = c.callWithEnv(offline, nil, "index", "--refresh", "--semantic", "--model-dir", modelDir, "--json")
+	code, out, stderr = c.callWithEnv(offline, nil, "index", "--refresh", "--semantic", "--json")
 	if code != 0 {
-		t.Fatalf("semantic index with explicitly provisioned local model: exit=%d output=%q stderr=%q", code, out, stderr)
+		t.Fatalf("semantic index with a preseeded AWL cache: exit=%d output=%q stderr=%q", code, out, stderr)
 	}
 	var semanticIndex struct {
 		Status   string              `json:"status"`
@@ -109,7 +117,7 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 		t.Fatalf("semantic index checkpoint: %+v err=%v output=%q", semanticIndex, err, out)
 	}
 
-	code, out, stderr = c.callWithEnv(offline, nil, "search", "--json", "--hybrid", "--query", query, "--directory", "Notes", "--limit", "5", "--model-dir", modelDir)
+	code, out, stderr = c.callWithEnv(offline, nil, "search", "--json", "--hybrid", "--query", query, "--directory", "Notes", "--limit", "5")
 	var hybrid searchResponse
 	if code != 0 {
 		t.Fatalf("offline natural-language hybrid query: exit=%d output=%q stderr=%q", code, out, stderr)
@@ -123,4 +131,41 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 		}
 	}
 	t.Fatalf("natural-language hybrid query did not return its source-grounded semantic result: %+v", hybrid.Matches)
+}
+
+func seedSemanticModelCache(t *testing.T, sourceDir, cacheHome string) {
+	t.Helper()
+	var manifest graniteArtifactManifest
+	if err := json.Unmarshal(graniteManifestBytes, &manifest); err != nil {
+		t.Fatalf("decode embedded semantic model manifest: %v", err)
+	}
+	snapshotDir := filepath.Join(cacheHome, "awl", "models", filepath.FromSlash(manifest.ModelID), manifest.Revision)
+	for _, artifact := range manifest.Files {
+		sourcePath := filepath.Join(sourceDir, filepath.FromSlash(artifact.Path))
+		destination := filepath.Join(snapshotDir, filepath.FromSlash(artifact.Path))
+		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+			t.Fatalf("create semantic model cache directory: %v", err)
+		}
+		source, err := os.Open(sourcePath)
+		if err != nil {
+			t.Fatalf("open provisioned test model artifact %q: %v", artifact.Path, err)
+		}
+		cached, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			_ = source.Close()
+			t.Fatalf("create cached test model artifact %q: %v", artifact.Path, err)
+		}
+		if _, err := io.Copy(cached, source); err != nil {
+			_ = source.Close()
+			_ = cached.Close()
+			t.Fatalf("seed cached test model artifact %q: %v", artifact.Path, err)
+		}
+		if err := source.Close(); err != nil {
+			_ = cached.Close()
+			t.Fatalf("close source test model artifact %q: %v", artifact.Path, err)
+		}
+		if err := cached.Close(); err != nil {
+			t.Fatalf("close cached test model artifact %q: %v", artifact.Path, err)
+		}
+	}
 }

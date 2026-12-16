@@ -59,31 +59,13 @@ type graniteSemanticModel struct {
 	profile  semanticProfile
 }
 
-func openGraniteSemanticModel(ctx context.Context, modelDir string) (*graniteSemanticModel, error) {
-	manifestHash := ""
-	if modelDir == "" {
-		var err error
-		modelDir, err = downloadGraniteModel(ctx)
-		if err != nil {
-			return nil, err
-		}
-		digest := sha256.Sum256(graniteManifestBytes)
-		manifestHash = hex.EncodeToString(digest[:])
-	}
-	modelDir, err := filepath.Abs(modelDir)
+func openGraniteSemanticModel(ctx context.Context) (*graniteSemanticModel, error) {
+	snapshotDir, err := downloadGraniteModel(ctx)
 	if err != nil {
-		return nil, fail("SEMANTIC_MODEL_UNAVAILABLE", "cannot resolve the local model directory")
+		return nil, err
 	}
-	info, err := os.Stat(modelDir)
-	if err != nil || !info.IsDir() {
-		return nil, fail("SEMANTIC_MODEL_UNAVAILABLE", "--model-dir must name a provisioned local Granite model directory")
-	}
-	if manifestHash == "" {
-		manifestHash, err = verifyGraniteArtifacts(ctx, modelDir)
-		if err != nil {
-			return nil, err
-		}
-	}
+	digest := sha256.Sum256(graniteManifestBytes)
+	manifestHash := hex.EncodeToString(digest[:])
 	if err := ctx.Err(); err != nil {
 		return nil, searchScanError(ctx, err)
 	}
@@ -99,13 +81,13 @@ func openGraniteSemanticModel(ctx context.Context, modelDir string) (*graniteSem
 		}
 	}()
 	pipeline, err := session.NewPipeline(hugot.FeatureExtractionConfig{
-		ModelPath:    modelDir,
+		ModelPath:    snapshotDir,
 		OnnxFilename: "onnx/model.onnx",
 		Name:         "awl-granite-r2-97m",
 		Options:      []hugot.FeatureExtractionOption{pipelines.WithOutputName(graniteOutputName)},
 	})
 	if err != nil {
-		return nil, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("load the pinned local Granite model: %v", err))
+		return nil, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("load the pinned Granite model from the AWL cache: %v", err))
 	}
 	model := pipeline.GetModel()
 	if err := validateGraniteModel(model); err != nil {
@@ -122,7 +104,6 @@ func openGraniteSemanticModel(ctx context.Context, modelDir string) (*graniteSem
 	keepSession = true
 	return &graniteSemanticModel{session: session, pipeline: pipeline, model: model, profile: profile}, nil
 }
-
 func (m *graniteSemanticModel) close() error {
 	return m.session.Destroy()
 }
@@ -196,9 +177,9 @@ func downloadGraniteModel(ctx context.Context) (string, error) {
 }
 
 func downloadPinnedSemanticModel(ctx context.Context, modelID, revision string, artifacts []semanticModelArtifact) (string, error) {
-	cacheRoot, err := os.UserCacheDir()
+	cacheRoot, err := semanticModelCacheRoot()
 	if err != nil {
-		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("resolve the user cache directory: %v", err))
+		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("resolve the AWL semantic model cache directory: %v", err))
 	}
 	return downloadPinnedSemanticModelToCache(ctx, cacheRoot, modelID, revision, artifacts)
 }
@@ -222,7 +203,7 @@ func downloadPinnedSemanticModelToCache(ctx context.Context, cacheRoot, modelID,
 		files[artifact.Path] = struct{}{}
 	}
 
-	snapshotDir := filepath.Join(cacheRoot, "awl", "models", filepath.FromSlash(modelID), revision)
+	snapshotDir := filepath.Join(cacheRoot, filepath.FromSlash(modelID), revision)
 	if err := os.MkdirAll(snapshotDir, 0o700); err != nil {
 		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("create the AWL model cache: %v", err))
 	}
@@ -251,7 +232,7 @@ func downloadPinnedSemanticModelToCache(ctx context.Context, cacheRoot, modelID,
 		return snapshotDir, nil
 	}
 	if huggingFaceOffline() {
-		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", "the pinned semantic model is not fully cached and HF_HUB_OFFLINE=1; provide --model-dir or unset HF_HUB_OFFLINE while online")
+		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", "the pinned semantic model is not fully cached and HF_HUB_OFFLINE=1; set models.cacheDir in the AWL user config or unset HF_HUB_OFFLINE while online")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("pinned semantic model provisioning was canceled or timed out: %v", err))
@@ -479,68 +460,6 @@ func huggingFaceOffline() bool {
 	default:
 		return false
 	}
-}
-
-func verifyGraniteArtifacts(ctx context.Context, modelDir string) (string, error) {
-	var manifest graniteArtifactManifest
-	if err := json.Unmarshal(graniteManifestBytes, &manifest); err != nil {
-		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", "embedded Granite artifact manifest is invalid")
-	}
-	if manifest.ModelID != graniteModelID || manifest.Revision != graniteModelRevision || len(manifest.Files) == 0 {
-		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", "embedded artifact manifest does not pin the supported Granite revision")
-	}
-
-	seen := make(map[string]struct{}, len(manifest.Files))
-	for _, artifact := range manifest.Files {
-		if artifact.Path == "" || !filepath.IsLocal(artifact.Path) || artifact.Path == "." {
-			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", "embedded artifact manifest contains an unsafe path")
-		}
-		if _, ok := seen[artifact.Path]; ok {
-			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", "embedded artifact manifest contains a duplicate path")
-		}
-		seen[artifact.Path] = struct{}{}
-		if err := ctx.Err(); err != nil {
-			return "", searchScanError(ctx, err)
-		}
-		path := filepath.Join(modelDir, filepath.FromSlash(artifact.Path))
-		file, err := os.Open(path)
-		if err != nil {
-			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("open pinned model artifact %q: %v", artifact.Path, err))
-		}
-		info, statErr := file.Stat()
-		if statErr != nil || !info.Mode().IsRegular() {
-			_ = file.Close()
-			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("pinned model artifact %q is not a regular file", artifact.Path))
-		}
-		hasher := sha256.New()
-		buffer := make([]byte, 128<<10)
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = file.Close()
-				return "", searchScanError(ctx, err)
-			}
-			n, readErr := file.Read(buffer)
-			if n > 0 {
-				_, _ = hasher.Write(buffer[:n])
-			}
-			if readErr != nil {
-				if !errors.Is(readErr, io.EOF) {
-					_ = file.Close()
-					return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("read pinned model artifact %q: %v", artifact.Path, readErr))
-				}
-				break
-			}
-		}
-		closeErr := file.Close()
-		if closeErr != nil {
-			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("close pinned model artifact %q: %v", artifact.Path, closeErr))
-		}
-		if actual := hex.EncodeToString(hasher.Sum(nil)); actual != artifact.SHA256 {
-			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("pinned model artifact %q has SHA-256 %s; expected %s", artifact.Path, actual, artifact.SHA256))
-		}
-	}
-	digest := sha256.Sum256(graniteManifestBytes)
-	return hex.EncodeToString(digest[:]), nil
 }
 
 func validateGraniteModel(model *backends.Model) error {
