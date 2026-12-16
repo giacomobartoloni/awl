@@ -9,8 +9,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: go-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
+  suite:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -18,7 +22,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: false
+          cache-dependency-path: go.sum
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l cmd internal)"
@@ -27,9 +31,32 @@ jobs:
         run: go vet ./...
       - name: Integration tests with race detector
         run: go test -race -count=1 ./...
+
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: CLI user-contract tests
         run: go test -race -count=2 -run TestCLIContract ./internal/awl
       - name: Repeat deterministic same-target conflict test
         run: go test -race -count=8 -run TestConcurrentIncompatibleCompositeAbortsWithoutCommit ./internal/awl
       - name: Repeat SIGKILL publication recovery test
         run: go test -race -count=8 -run TestSIGKILLAtGitPublicationBoundary ./internal/awl
+
+  verify:
+    if: always()
+    needs: [suite, stress]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require suite and stress checks
+        env:
+          SUITE_RESULT: ${{ needs.suite.result }}
+          STRESS_RESULT: ${{ needs.stress.result }}
+        run: |
+          test "$SUITE_RESULT" = success
+          test "$STRESS_RESULT" = success
