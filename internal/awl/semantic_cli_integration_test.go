@@ -38,6 +38,29 @@ func TestCLIContractLexicalSearchNeedsNoModelProvisioning(t *testing.T) {
 	}
 }
 
+func TestSemanticCLIReportsOfflineCacheMissWithoutModelDir(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	cacheRoot := t.TempDir()
+	offline := []string{
+		"HF_HUB_OFFLINE=1",
+		"HOME=" + cacheRoot,
+		"XDG_CACHE_HOME=" + cacheRoot,
+		"LocalAppData=" + cacheRoot,
+	}
+
+	for _, args := range [][]string{
+		{"search", "--json", "--semantic", "--query", "offline model cache"},
+		{"index", "--refresh", "--semantic", "--json"},
+	} {
+		code, out, stderr := c.callWithEnv(offline, nil, args...)
+		if code == 0 || stderr != "" || !strings.Contains(string(out), `"code":"SEMANTIC_MODEL_UNAVAILABLE"`) ||
+			!strings.Contains(string(out), "HF_HUB_OFFLINE=1") {
+			t.Fatalf("semantic command without --model-dir should fail clearly when offline cache is empty: args=%q exit=%d output=%q stderr=%q", args, code, out, stderr)
+		}
+	}
+}
+
 func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 	modelDir := os.Getenv("AWL_TEST_SEMANTIC_MODEL_DIR")
 	if modelDir == "" {

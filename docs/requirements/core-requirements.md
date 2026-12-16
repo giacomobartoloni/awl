@@ -75,7 +75,7 @@ Priority is indicative: Core means candidate first increment, Later means explic
 | FR-18 | Later | Offer a remote-agent/MCP interface using the same application operations, without defining the wire protocol now. |
 | FR-19 | Core | Build and maintain a searchable, project-scoped index of managed Markdown documents as **derived state**, without mutating original content or replacing Git as document authority. Support recovery/rebuild of derived index state. |
 | FR-20 | Later | Support additional backend integrations as satellites of the authoritative remote Git hub, beginning with a Google Drive projection candidate; whether they support external-to-Git ingestion remains open. |
-| FR-21 | Core | Expose project-scoped **lexical/full-text, semantic, and hybrid document retrieval** with grounded document identities and useful excerpts. Mode-specific model provisioning, ranking, limits and public syntax require design and validation. |
+| FR-21 | Core | Expose project-scoped **lexical/full-text, semantic, and hybrid document retrieval** with grounded document identities and useful excerpts. Semantic model acquisition must be explicitly triggered by selecting a semantic or hybrid mode, pin the model revision, and verify artifacts before runtime loading. Model selection beyond the default Granite model remains open. |
 | FR-22 | Core | Make index availability and freshness relative to managed local document revisions observable, including pending, stale, failed, or rebuild-required states; never misrepresent old index hits as current Git content. Initial index refresh is **explicitly invoked** and recoverable; do not require index refresh to complete before acknowledging a local Git commit. Avoid redundant content reindexing on audit-only commits whose document tree is unchanged. |
 | FR-23 | Later | Structured frontmatter metadata indexing, filtering, discovery, and queries; optional OKF/project validation and structural Markdown editing. Generic YAML metadata **document operations** remain in scope via FR-05. |
 | FR-24 | Core | In a source Git repository, resolve one authoritative project configuration from the canonical binding in the source repository's Git common directory, shared by all linked worktrees. AWL must not require AWL-specific files, tracked changes, or ignore rules in the source working tree; a legacy `.awl/project.yaml` declaration is optional, validated when present, and never created or migrated automatically. Ordinary operations never write it; explicit `remote add`/`remote set-branch` may update an existing declaration in the invoking worktree only, keeping sibling worktrees fail-closed. |
@@ -99,7 +99,7 @@ Priority is indicative: Core means candidate first increment, Later means explic
 | NFR-08 — Usability | CLI-first and harness-agnostic: commands can run non-interactively through ordinary shell tools; humans see concise output, automation can request stable machine-readable outcomes, and stdout/stderr plus exit codes distinguish full success, partial success and failure without exposing internal Git mechanics. |
 | NFR-09 — Performance | Avoid redundant downloads and unnecessary content transfer; set quantitative targets after a representative prototype. |
 | NFR-10 — Search safety | Indexes are disposable derived data; indexing and querying must not rewrite Markdown or leak files outside authorized project scope. |
-| NFR-11 — Search resilience | Offline lexical retrieval must be possible on initialized local state; semantic/hybrid model setup, offline behavior, degradation and resource budgets need explicit contracts and measurement. |
+| NFR-11 — Search resilience | Offline lexical retrieval must be possible on initialized local state; semantic/hybrid model acquisition, cache integrity, offline behavior, degradation and resource budgets need explicit contracts and measurement. |
 
 ## 6. Acceptance scenarios to refine
 
@@ -125,7 +125,7 @@ New search acceptance candidates (2026-11-04; **not executed**):
 | --- | --- | --- |
 | AC-15 | Search documents in a locally initialized project with an exact phrase and a conceptual paraphrase. | Lexical and semantic/hybrid modes are addressable and return grounded project-relative document references. |
 | AC-16 | Modify a document through awl while an index already exists. | Results and index status distinguish current content from pending/stale indexing and support repair/rebuild. |
-| AC-17 | Search offline after initial local index/model setup. | Supported modes work without unannounced remote access; unavailable semantic models are reported explicitly. |
+| AC-17 | Search offline after initial local index/model setup. | Supported modes work without unannounced remote access; a complete verified Granite cache or explicit local model directory supports semantic/hybrid use, and an unavailable model is reported explicitly. |
 | AC-18 | Attempt a query that filters by arbitrary YAML-frontmatter fields. | Structured metadata filtering is clearly unsupported in the initial search contract, never silently ignored. |
 | AC-19 | Index legacy Markdown with YAML frontmatter and existing Obsidian links. | Source documents are not rewritten, normalized, or migrated by indexing. |
 
@@ -181,6 +181,8 @@ Acceptance additions (proposed; no implementation tests):
 | ASYNC-AC-05 | End the CLI process without invoking sync or index refresh | Neither operation is falsely reported as running or completed; later invocation can determine needed work |
 | ASYNC-AC-06 | Two agents invoke the same sync/refresh concurrently | Operations are safely serialized or coalesced per project; no corruption and no false completed status |
 
+| AC-34 | Invoke lexical search, semantic search, hybrid search, or semantic index refresh with no **--model-dir**, including an offline cache miss. | Lexical modes remain network-independent. An explicit semantic or hybrid operation downloads only the pinned Granite manifest files when online and absent from cache, verifies their SHA-256 values before load, reuses a complete verified cache offline, and reports **SEMANTIC_MODEL_UNAVAILABLE** without network access on an offline cache miss. |
+
 ## 7. Architectural evaluation and open requirements
 
 See [Local-first Git hub-and-spoke architecture](../architecture/2026-10-23-local-first-storage-evaluation.md), the [draft document and operation contract](document-operation-contract.md), [QMD search/indexing assessment](../research/2026-11-04-qmd-search-and-indexing-assessment.md), [YAML path research](../research/2026-10-23-yaml-paths-and-partial-reads.md), and [partial-read best-practices research](../research/2026-10-23-partial-read-agent-conventions.md).
@@ -205,8 +207,8 @@ See [Local-first Git hub-and-spoke architecture](../architecture/2026-10-23-loca
 - Git remote provider requirements and separate capabilities, deployment needs, and limitations of satellite integrations.
 - Public names/schema for JSON Pointer-based metadata operations, indexed-list preconditions and YAML formatting/alias preservation; read response serialization and quantitative bounds (the read coordinate model is approved); whether the CLI is initially the only interface.
 - Local snapshot lifecycle, retention, garbage collection, portability and backup.
-- Search-result contract, text scope (body only versus frontmatter as plain text), index revision/freshness representation, refresh triggers, ranking, model bootstrap, offline failures, and cross-project scope.
-- Search engine choice and integration boundary. No QMD, model runtime, database schema or mandatory daemon is approved; structured metadata search stays deferred.
+- Search-result contract, text scope (body only versus frontmatter as plain text), index revision/freshness representation, refresh triggers, ranking, and cross-project scope remain open. The initial pinned Granite bootstrap and offline cache-miss behavior are specified in the experimental semantic retrieval increment. Model support beyond Granite remains open.
+- Search engine choice and integration boundary. The experimental semantic/hybrid implementation and pinned Granite runtime are present on open draft PR #43. The dedicated lazy-provisioning increment is proposed on a stacked draft PR. Neither is merged or released. QMD remains an evaluation candidate and structured metadata search stays deferred.
 
 ## 8. Compatibility and migration
 
@@ -214,7 +216,7 @@ Current AgentWorklog documents remain user-owned. The existing vault convention 
 
 ## 9. Evidence and status
 
-- Current implementation status: no awl CLI implementation; the GitHub default branch contained LICENSE only at inspection time (2026-10-23).
+- Historical implementation status as of 2026-10-23: the GitHub default branch contained only LICENSE. Current status as of 2026-12-16: the experimental CLI and semantic retrieval are implemented in open draft PR #43. Lazy Granite model provisioning is implemented in a separate stacked draft PR and is not merged or released.
 - Existing working requirements draft: AgentWorklog/awl/Specs/2026-10-23-core-requirements-spec.md in the connected Google Drive vault.
 - Format reference: https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md (OKF v0.2).
 - Repository-local durable requirements are **proposed in this draft PR**, not merged or implemented.

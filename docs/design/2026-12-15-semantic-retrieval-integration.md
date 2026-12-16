@@ -1,3 +1,5 @@
+> **Provisioning update:** This document records the original PR #43 manual-provisioning contract. The dedicated [lazy Granite model provisioning design](2026-12-16-lazy-granite-model-provisioning.md) supersedes that acquisition contract. The retrieval profile, ranking, bounds, and runtime verification below remain the semantic design reference.
+
 # AWL semantic retrieval integration
 
 Status: experimental vertical slice on `feat/semantic-retrieval`, based on PR #41 after the focused RRF correction. Dedicated draft PR; not merged or released. No MathBoard changes.
