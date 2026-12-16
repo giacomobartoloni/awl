@@ -48,6 +48,10 @@ func repositorySlug(root, common string) (string, error) {
 
 const defaultRemoteBranch = "awl"
 
+// localConfigLinkPath is the only optional AWL path a user may expose in a
+// source worktree. AWL never creates it and never edits ignore rules for it.
+const localConfigLinkPath = ".awl/local.yaml"
+
 type binding struct {
 	Slug         string
 	Remote       string
@@ -89,7 +93,18 @@ func noSymlinkDir(path string) error {
 	if !os.IsNotExist(e) {
 		return e
 	}
-	return os.Mkdir(path, 0700)
+	// A concurrent command may create the same directory first. The loser must
+	// inspect what won instead of reporting a raw filesystem error.
+	if e = os.Mkdir(path, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	if st, e = os.Lstat(path); e != nil {
+		return e
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return fail("UNSAFE_PATH", "path is not a real directory: "+path)
+	}
+	return nil
 }
 func atomicNewFile(path string, content []byte) error {
 	// Write and sync a private file first, then publish it without replacing a
@@ -116,11 +131,11 @@ func atomicNewFile(path string, content []byte) error {
 	}
 	return os.Link(tempPath, path)
 }
-func validateOptionalLocalLink(root, common string) error {
-	return validateOptionalLocalLinkWithIgnore(root, common, false)
-}
 
-func validateOptionalLocalLinkWithIgnore(root, common string, allowUnignored bool) error {
+// validateOptionalLocalLink accepts only a user-created symlink that exposes
+// the canonical binding inside a source worktree. AWL never creates it and
+// never requires source ignore rules: the working tree stays untouched.
+func validateOptionalLocalLink(root, common string) error {
 	link := filepath.Join(root, ".awl", "local.yaml")
 	st, e := os.Lstat(link)
 	if os.IsNotExist(e) {
@@ -149,11 +164,6 @@ func validateOptionalLocalLinkWithIgnore(root, common string, allowUnignored boo
 	}
 	if len(tracked) > 0 {
 		return fail("LOCAL_CONFIG_CONFLICT", "worktree local.yaml is tracked by source Git")
-	}
-	if !allowUnignored {
-		if _, e := gitSource(root, "check-ignore", "-q", "--", ".awl/local.yaml"); e != nil {
-			return fail("LOCAL_CONFIG_NOT_IGNORED", "optional .awl/local.yaml symlink must be Git-ignored; run awl init to add the ignore rule")
-		}
 	}
 	return nil
 }
@@ -191,40 +201,72 @@ func pathWithin(base, path string) bool {
 }
 
 // resolveBinding validates project identity independently of managed storage.
+// The canonical Git-common-dir binding is authoritative: it is shared by every
+// linked worktree and does not depend on the checked-out branch. A source
+// worktree project.yaml is an optional legacy declaration that is validated
+// when present but never required, created or rewritten.
 func resolveBinding(explicit string) (project, error) {
 	root, common, e := source()
 	if e != nil {
 		return project{}, e
 	}
-	projectFile := filepath.Join(root, ".awl", "project.yaml")
-	if st, e := os.Lstat(projectFile); e == nil && st.Mode()&os.ModeSymlink != 0 {
-		return project{}, fail("UNSAFE_PATH", "source project configuration cannot be a symlink")
+	configDir := filepath.Join(common, "awl")
+	st, e := os.Lstat(configDir)
+	if os.IsNotExist(e) {
+		return project{}, fail("PROJECT_NOT_INITIALIZED", "missing canonical local binding; run awl init")
 	}
-	slug, remote, branch, e := parseSharedTarget(projectFile)
 	if e != nil {
-		if os.IsNotExist(e) {
-			return project{}, fail("PROJECT_NOT_INITIALIZED", "missing .awl/project.yaml; run awl init")
-		}
 		return project{}, e
 	}
-	if explicit != "" && explicit != slug {
-		return project{}, fail("PROJECT_NOT_RESOLVED", "out-of-repository --project selection is not part of this spike")
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return project{}, fail("UNSAFE_PATH", "configuration directory is not an ordinary directory")
 	}
-	bind, e := parseLocal(filepath.Join(common, "awl", "local.yaml"))
+	bind, e := parseLocal(filepath.Join(configDir, "local.yaml"))
 	if e != nil {
 		if os.IsNotExist(e) {
 			return project{}, fail("PROJECT_NOT_INITIALIZED", "missing canonical local binding; run awl init")
 		}
 		return project{}, e
 	}
-	if bind.Slug != slug || bind.Remote != remote || bind.RemoteBranch != branch {
-		return project{}, fail("PROJECT_CONFLICT", "source configuration differs from initialized canonical binding")
+	if e = validateOptionalLegacyProject(root, bind); e != nil {
+		return project{}, e
+	}
+	if explicit != "" && explicit != bind.Slug {
+		return project{}, fail("PROJECT_NOT_RESOLVED", "out-of-repository --project selection is not part of this spike")
 	}
 	if e = validateOptionalLocalLink(root, common); e != nil {
 		return project{}, e
 	}
 	// Identity is only required when committing a mutation, not when reading.
-	return project{Root: root, Common: common, Slug: slug, Remote: remote, RemoteBranch: branch, GitDir: bind.LocalRepo}, nil
+	return project{Root: root, Common: common, Slug: bind.Slug, Remote: bind.Remote, RemoteBranch: bind.RemoteBranch, GitDir: bind.LocalRepo}, nil
+}
+
+// readLegacyProject reads the optional source-worktree declaration. A missing
+// file is not an error, and neither init nor resolution ever creates it.
+// The ordinary-file check is owned by readConfigFile; a missing file is the
+// only case this wrapper treats as absent rather than as an error.
+func readLegacyProject(path string) (binding, bool, error) {
+	slug, remote, branch, e := parseSharedTarget(path)
+	if os.IsNotExist(e) {
+		return binding{}, false, nil
+	}
+	if e != nil {
+		return binding{}, false, e
+	}
+	return binding{Slug: slug, Remote: remote, RemoteBranch: branch}, true, nil
+}
+
+// validateOptionalLegacyProject fails closed when a present declaration
+// disagrees with the canonical binding.
+func validateOptionalLegacyProject(root string, bind binding) error {
+	legacy, present, e := readLegacyProject(filepath.Join(root, ".awl", "project.yaml"))
+	if e != nil || !present {
+		return e
+	}
+	if legacy.Slug != bind.Slug || legacy.Remote != bind.Remote || legacy.RemoteBranch != bind.RemoteBranch {
+		return fail("PROJECT_CONFLICT", "source configuration differs from initialized canonical binding")
+	}
+	return nil
 }
 
 func managedStorage(path string) error {

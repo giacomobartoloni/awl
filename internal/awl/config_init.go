@@ -6,18 +6,119 @@ import (
 	"path/filepath"
 )
 
-func initialize(slug, remote, repoDir, explicit string) (project, error) {
-	return initializeWithBranch(slug, remote, "", repoDir, explicit)
+// initState is the configuration init decides on: the canonical binding when
+// present, optionally alongside a validated legacy declaration.
+type initState struct {
+	bind, legacy            binding
+	bindPresent, legPresent bool
 }
 
-// initializeWithBranch leaves legacy projects on the "awl" remote branch.
+// readInitState reads the canonical binding and optional legacy declaration.
+// The canonical binding is authoritative; a legacy declaration is only
+// validated against it and never created or rewritten by init.
+func readInitState(root, localPath string) (initState, error) {
+	s := initState{}
+	bind, err := parseLocal(localPath)
+	switch {
+	case err == nil:
+		s.bind, s.bindPresent = bind, true
+	case os.IsNotExist(err):
+	default:
+		return s, err
+	}
+	legacy, present, err := readLegacyProject(filepath.Join(root, ".awl", "project.yaml"))
+	if err != nil {
+		return s, err
+	}
+	s.legacy, s.legPresent = legacy, present
+	if s.bindPresent && s.legPresent && (legacy.Slug != bind.Slug || legacy.Remote != bind.Remote || legacy.RemoteBranch != bind.RemoteBranch) {
+		return s, fail("PROJECT_CONFLICT", "canonical project binding conflicts with source configuration")
+	}
+	return s, nil
+}
+
+// initRequest is the effective configuration requested by one init call.
+type initRequest struct {
+	slug, remote, remoteBranch string
+	bindingPresent             bool
+}
+
+// resolveInitRequest combines command-line flags with the existing identity
+// and rejects requests that would conflict with or silently change it.
+func resolveInitRequest(s initState, slug, remote, requestedBranch, repoDir, explicit, root, common string) (initRequest, error) {
+	existing, initialized := binding{}, false
+	switch {
+	case s.bindPresent:
+		existing, initialized = s.bind, true
+	case s.legPresent:
+		existing, initialized = s.legacy, true
+	}
+	if initialized {
+		if slug != "" && slug != existing.Slug {
+			return initRequest{}, fail("PROJECT_CONFLICT", "init slug differs from existing configuration")
+		}
+		slug = existing.Slug
+	} else {
+		if slug == "" {
+			var e error
+			slug, e = repositorySlug(root, common)
+			if e != nil {
+				return initRequest{}, e
+			}
+		}
+		if !slugPattern.MatchString(slug) {
+			return initRequest{}, fail("INVALID_SLUG", "new project requires a valid --slug")
+		}
+	}
+	if explicit != "" && explicit != slug {
+		return initRequest{}, fail("PROJECT_CONFLICT", "--project disagrees with source project")
+	}
+	remoteBranch := requestedBranch
+	if initialized {
+		if remote != "" && remote != existing.Remote {
+			return initRequest{}, fail("REMOTE_CHANGE_REQUIRES_COMMAND", "run awl init without --remote, then awl remote add")
+		}
+		if remote == "" {
+			remote = existing.Remote
+		}
+		if existing.Remote != "" {
+			if requestedBranch != "" && requestedBranch != existing.RemoteBranch {
+				return initRequest{}, fail("REMOTE_ALREADY_CONFIGURED", "changing the remote branch requires a separate migration")
+			}
+			remoteBranch = existing.RemoteBranch
+		}
+	}
+	if requestedBranch != "" && remote == "" {
+		return initRequest{}, fail("REMOTE_REQUIRED", "--remote-branch requires a remote URL")
+	}
+	if remoteBranch == "" {
+		remoteBranch = defaultRemoteBranch
+	}
+	if e := validRemote(remote); e != nil {
+		return initRequest{}, e
+	}
+	if repoDir != "" {
+		if e := validateRepoDir(repoDir, root, common); e != nil {
+			return initRequest{}, e
+		}
+		if s.bindPresent {
+			if repoDir != s.bind.LocalRepo {
+				return initRequest{}, fail("PROJECT_CONFLICT", "--repo-dir cannot relocate an initialized project")
+			}
+		} else if _, e := os.Lstat(repoDir); e == nil {
+			return initRequest{}, fail("REPO_DIR_EXISTS", "explicit repository directory already exists")
+		} else if !os.IsNotExist(e) {
+			return initRequest{}, e
+		}
+	}
+	return initRequest{slug: slug, remote: remote, remoteBranch: remoteBranch, bindingPresent: s.bindPresent}, nil
+}
+
+// initializeWithBranch creates a canonical binding, or reuses the identity of
+// an initialized project. A present legacy declaration is validated but never
+// written, and no file is created in the source working tree.
 func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit string) (project, error) {
-	return initializeWithBranchAndIgnore(slug, remote, requestedBranch, repoDir, explicit, false)
-}
-
-func initializeWithBranchAndIgnore(slug, remote, requestedBranch, repoDir, explicit string, updateGitignore bool) (project, error) {
-	branchProvided := requestedBranch != ""
-	if branchProvided {
+	if requestedBranch != "" {
 		if e := validRemoteBranch(requestedBranch); e != nil {
 			return project{}, e
 		}
@@ -26,136 +127,65 @@ func initializeWithBranchAndIgnore(slug, remote, requestedBranch, repoDir, expli
 	if e != nil {
 		return project{}, e
 	}
-	// A new project infers its slug before creating any configuration or
-	// store. Re-initializing an existing project uses its recorded identity.
-	firstProjectFile := filepath.Join(root, ".awl", "project.yaml")
-	// Reject a branch-only first initialization before creating any project
-	// directories. Reinitialization may use an already configured URL.
-	if branchProvided && remote == "" {
-		if _, check := os.Lstat(firstProjectFile); os.IsNotExist(check) {
-			return project{}, fail("REMOTE_REQUIRED", "--remote-branch requires a remote URL")
-		} else if check != nil {
-			return project{}, check
-		}
+	configDir := filepath.Join(common, "awl")
+	localPath := filepath.Join(configDir, "local.yaml")
+
+	// A configuration directory that already exists must be a real directory
+	// before any preflight reads through it. An absent directory is fine: the
+	// locked section below creates it only after validation succeeds.
+	if st, err := os.Lstat(configDir); err == nil && (st.Mode()&os.ModeSymlink != 0 || !st.IsDir()) {
+		return project{}, fail("UNSAFE_PATH", "configuration directory is not an ordinary directory")
+	} else if err != nil && !os.IsNotExist(err) {
+		return project{}, err
 	}
-	if _, e = os.Lstat(firstProjectFile); os.IsNotExist(e) {
-		if slug == "" {
-			slug, e = repositorySlug(root, common)
-			if e != nil {
-				return project{}, e
-			}
-		}
-		if !slugPattern.MatchString(slug) {
-			return project{}, fail("INVALID_SLUG", "new project requires a valid --slug")
-		}
-	} else if e != nil {
+	// Preflight rejects requests that are already invalid against the current
+	// configuration before init creates its lock file. The result is discarded:
+	// every value that decides the outcome is re-read under init.lock below.
+	pre, e := readInitState(root, localPath)
+	if e != nil {
 		return project{}, e
 	}
-	if explicit != "" && slug != "" && explicit != slug {
-		return project{}, fail("PROJECT_CONFLICT", "explicit project does not match init slug")
-	}
-	if repoDir != "" {
-		if e = validateRepoDir(repoDir, root, common); e != nil {
-			return project{}, e
-		}
-		// When no canonical binding exists, refuse an occupied target before
-		// creating .awl or any Git-common-dir bookkeeping. Reinitialization
-		// with the same already-bound location remains permitted below.
-		if _, bindingErr := os.Lstat(filepath.Join(common, "awl", "local.yaml")); os.IsNotExist(bindingErr) {
-			if _, targetErr := os.Lstat(repoDir); targetErr == nil {
-				return project{}, fail("REPO_DIR_EXISTS", "explicit repository directory already exists")
-			} else if !os.IsNotExist(targetErr) {
-				return project{}, targetErr
-			}
-		} else if bindingErr != nil {
-			return project{}, bindingErr
-		}
-	}
-	if e = noSymlinkDir(filepath.Join(common, "awl")); e != nil {
+	if _, e = resolveInitRequest(pre, slug, remote, requestedBranch, repoDir, explicit, root, common); e != nil {
 		return project{}, e
 	}
-	unlock, e := flock(filepath.Join(common, "awl", "init.lock"))
+
+	if e = validateOptionalLocalLink(root, common); e != nil {
+		return project{}, e
+	}
+	if e = noSymlinkDir(configDir); e != nil {
+		return project{}, e
+	}
+	unlock, e := flock(filepath.Join(configDir, "init.lock"))
 	if e != nil {
 		return project{}, e
 	}
 	defer unlock()
-	configDir := filepath.Join(root, ".awl")
-	if e = noSymlinkDir(configDir); e != nil {
-		return project{}, e
-	}
-	projPath := filepath.Join(configDir, "project.yaml")
-	if e = validateOptionalLocalLinkWithIgnore(root, common, updateGitignore); e != nil {
-		return project{}, e
-	}
-	if st, check := os.Lstat(projPath); check == nil && st.Mode()&os.ModeSymlink != 0 {
-		return project{}, fail("UNSAFE_PATH", "source project configuration must not be a symlink")
-	}
-	if _, e = os.Stat(projPath); e == nil {
-		existingSlug, existingRemote, existingBranch, e := parseSharedTarget(projPath)
-		if e != nil {
-			return project{}, e
-		}
-		if slug != "" && slug != existingSlug {
-			return project{}, fail("PROJECT_CONFLICT", "init slug differs from existing configuration")
-		}
-		if remote != "" && remote != existingRemote {
-			return project{}, fail("REMOTE_CHANGE_REQUIRES_COMMAND", "use awl remote add to configure an unconfigured remote; replacing an existing remote is unsupported")
-		}
-		if branchProvided && existingRemote == "" {
-			return project{}, fail("REMOTE_REQUIRED", "--remote-branch requires a remote URL")
-		}
-		if branchProvided && requestedBranch != existingBranch {
-			return project{}, fail("REMOTE_ALREADY_CONFIGURED", "changing the remote branch requires a separate migration")
-		}
-		slug, remote, requestedBranch = existingSlug, existingRemote, existingBranch
-	} else if !os.IsNotExist(e) {
-		return project{}, e
-	} else if !slugPattern.MatchString(slug) {
-		return project{}, fail("INVALID_SLUG", "new project requires a valid --slug")
-	}
-	if explicit != "" && explicit != slug {
-		return project{}, fail("PROJECT_CONFLICT", "--project disagrees with source project")
-	}
-	if e = validRemote(remote); e != nil {
-		return project{}, e
-	}
-	if branchProvided && remote == "" {
-		return project{}, fail("REMOTE_REQUIRED", "--remote-branch requires a remote URL")
-	}
-	remoteBranch := requestedBranch
-	if remoteBranch == "" {
-		remoteBranch = defaultRemoteBranch
-	}
-	user, email, e := identity(root)
+	// Read configuration only under the lock every configuration writer takes,
+	// so the decision below uses the latest binding or a post-race conflict.
+	state, e := readInitState(root, localPath)
 	if e != nil {
 		return project{}, e
 	}
-	localPath := filepath.Join(common, "awl", "local.yaml")
-	if _, e = os.Stat(localPath); e == nil {
-		bind, e := parseLocal(localPath)
-		if e != nil {
-			return project{}, e
-		}
-		if bind.Slug != slug || bind.Remote != remote || bind.RemoteBranch != remoteBranch {
-			return project{}, fail("PROJECT_CONFLICT", "canonical project binding conflicts with source configuration")
-		}
-		if repoDir != "" && repoDir != bind.LocalRepo {
-			return project{}, fail("PROJECT_CONFLICT", "--repo-dir cannot relocate an initialized project")
-		}
+	// Re-resolve against the locked state: a concurrent writer may have
+	// changed the binding between preflight and lock acquisition.
+	req, e := resolveInitRequest(state, slug, remote, requestedBranch, repoDir, explicit, root, common)
+	if e != nil {
+		return project{}, e
+	}
+	slug, remote, remoteBranch := req.slug, req.remote, req.remoteBranch
+	if req.bindingPresent {
+		bind := state.bind
 		if e = managedStorage(bind.LocalRepo); e != nil {
 			return project{}, e
 		}
-		p := project{Root: root, Common: common, Slug: slug, Remote: remote, RemoteBranch: remoteBranch, GitDir: bind.LocalRepo, UserName: user, UserEmail: email}
+		p := project{Root: root, Common: common, Slug: bind.Slug, Remote: bind.Remote, RemoteBranch: bind.RemoteBranch, GitDir: bind.LocalRepo}
 		if _, e = headCommit(p); e != nil {
 			return project{}, e
 		}
-		if updateGitignore {
-			if e = ensureLocalConfigIgnored(root); e != nil {
-				return project{}, e
-			}
-		}
 		return p, nil
-	} else if !os.IsNotExist(e) {
+	}
+	user, email, e := identity(root)
+	if e != nil {
 		return project{}, e
 	}
 	dest := repoDir
@@ -199,20 +229,6 @@ func initializeWithBranchAndIgnore(slug, remote, requestedBranch, repoDir, expli
 	if _, e = gitText(dest, nil, nil, "update-ref", managedRef, initial); e != nil {
 		return project{}, e
 	}
-	if _, e = os.Lstat(projPath); os.IsNotExist(e) {
-		body := fmt.Sprintf("schema: 1\nproject:\n  slug: %s\n", slug)
-		if remote != "" {
-			body += fmt.Sprintf("storage:\n  remote: %s\n", remote)
-			if remoteBranch != defaultRemoteBranch {
-				body += fmt.Sprintf("  remoteBranch: %s\n", remoteBranch)
-			}
-		}
-		if e = atomicNewFile(projPath, []byte(body)); e != nil {
-			return project{}, e
-		}
-	} else if e != nil {
-		return project{}, e
-	}
 	local := fmt.Sprintf("schema: 1\nbinding:\n  slug: %s\n", slug)
 	if remote != "" {
 		local += fmt.Sprintf("  remote: %s\n", remote)
@@ -223,11 +239,6 @@ func initializeWithBranchAndIgnore(slug, remote, requestedBranch, repoDir, expli
 	local += fmt.Sprintf("storage:\n  localRepo: %s\n", dest)
 	if e = atomicNewFile(localPath, []byte(local)); e != nil {
 		return project{}, e
-	}
-	if updateGitignore {
-		if e = ensureLocalConfigIgnored(root); e != nil {
-			return project{}, e
-		}
 	}
 	return p, nil
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type testCLI struct{ Binary, Source, Data string }
@@ -198,8 +199,7 @@ func TestInitIsExplicitAndSharesGitCommonDirAcrossWorktrees(t *testing.T) {
 		t.Fatalf("read created configuration: %v", e)
 	}
 	c.init(t)
-	c.git(t, "add", ".awl/project.yaml")
-	c.git(t, "commit", "-q", "-m", "fixture project binding")
+	c.git(t, "commit", "-q", "--allow-empty", "-m", "fixture project binding")
 	other := filepath.Join(filepath.Dir(c.Source), "linked")
 	c.git(t, "worktree", "add", "-q", "-b", "linked", other)
 	linked := c
@@ -338,29 +338,27 @@ func TestCommitMessageAuditAndNoUnexpectedSourceCommit(t *testing.T) {
 	}
 }
 
-func TestOptionalLocalSymlinkIsValidOnlyWhenCanonicalAndIgnored(t *testing.T) {
+// The optional worktree symlink is user-owned: AWL validates its target and
+// Git tracking but never requires a source ignore rule.
+func TestOptionalLocalSymlinkMustBeCanonicalAndUntracked(t *testing.T) {
 	c := fixture(t)
-	c.mustCall(t, nil, "init", "--slug", "demo", "--no-update-gitignore", "--json")
+	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
 	c.mustCall(t, []byte("present"), "create", "Docs/one.md", "--json")
+	if e := os.Mkdir(filepath.Join(c.Source, ".awl"), 0700); e != nil {
+		t.Fatal(e)
+	}
 	link := filepath.Join(c.Source, ".awl", "local.yaml")
 	if e := os.Symlink(filepath.Join(c.Source, ".git", "awl", "local.yaml"), link); e != nil {
 		t.Fatal(e)
 	}
-	rc, out, _ := c.call(nil, "read", "Docs/one.md", "--json")
-	if rc == 0 || !bytes.Contains(out, []byte("LOCAL_CONFIG_NOT_IGNORED")) {
-		t.Fatalf("unignored private config link accepted: %d %s", rc, out)
-	}
-	if e := os.WriteFile(filepath.Join(c.Source, ".gitignore"), []byte("/.awl/local.yaml\n"), 0600); e != nil {
-		t.Fatal(e)
-	}
 	if got := c.read(t, "Docs/one.md"); string(got) != "present" {
-		t.Fatalf("valid optional link rejected: %q", got)
+		t.Fatalf("valid optional link rejected without an ignore rule: %q", got)
 	}
 	os.Remove(link)
 	if e := os.Symlink(filepath.Join(c.Source, "outside-local.yaml"), link); e != nil {
 		t.Fatal(e)
 	}
-	rc, out, _ = c.call(nil, "read", "Docs/one.md", "--json")
+	rc, out, _ := c.call(nil, "read", "Docs/one.md", "--json")
 	if rc == 0 || !bytes.Contains(out, []byte("LOCAL_CONFIG_CONFLICT")) {
 		t.Fatalf("unexpected symlink accepted: %d %s", rc, out)
 	}
@@ -374,8 +372,11 @@ func TestInitWithoutRemoteAndAddRemoteLater(t *testing.T) {
 	}
 	sharedPath := filepath.Join(c.Source, ".awl", "project.yaml")
 	localPath := filepath.Join(c.Source, ".git", "awl", "local.yaml")
-	if slug, remote, err := parseShared(sharedPath); err != nil || slug != "demo" || remote != "" {
-		t.Fatalf("local-only shared project: %q %q %v", slug, remote, err)
+	if bind, err := parseLocal(localPath); err != nil || bind.Slug != "demo" || bind.Remote != "" {
+		t.Fatalf("local-only canonical binding: %+v %v", bind, err)
+	}
+	if _, err := os.Lstat(sharedPath); !os.IsNotExist(err) {
+		t.Fatalf("init must not create a legacy declaration: %v", err)
 	}
 	original := []byte("---\r\nstatus: active\r\n---\r\nOriginal Markdown\r\n")
 	created := c.mustCall(t, original, "create", "Activities/test.md", "--request-id", "local-only-create", "--json")
@@ -384,19 +385,11 @@ func TestInitWithoutRemoteAndAddRemoteLater(t *testing.T) {
 	if added.Status != "remote_added" || added.Project != "demo" {
 		t.Fatalf("remote add result: %+v", added)
 	}
-	for _, path := range []string{sharedPath, localPath} {
-		var remote string
-		var err error
-		if path == sharedPath {
-			_, remote, err = parseShared(path)
-		} else {
-			var bind binding
-			bind, err = parseLocal(path)
-			remote = bind.Remote
-		}
-		if err != nil || remote != "git@example.invalid:demo.git" {
-			t.Fatalf("remote config %s: %q %v", path, remote, err)
-		}
+	if bind, err := parseLocal(localPath); err != nil || bind.Remote != "git@example.invalid:demo.git" {
+		t.Fatalf("canonical remote config: %+v %v", bind, err)
+	}
+	if _, err := os.Lstat(sharedPath); !os.IsNotExist(err) {
+		t.Fatalf("remote add must not create a legacy declaration: %v", err)
 	}
 	again := c.mustCall(t, nil, "remote", "add", "git@example.invalid:demo.git", "--json")
 	if again.Status != "remote_unchanged" {
@@ -434,7 +427,7 @@ func TestRemoteAddRejectsInvalidOrUninitialized(t *testing.T) {
 		t.Fatalf("remote add without init: %d %s", rc, out)
 	}
 	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
-	shared := filepath.Join(c.Source, ".awl", "project.yaml")
+	shared := filepath.Join(c.Source, ".git", "awl", "local.yaml")
 	original, err := os.ReadFile(shared)
 	if err != nil {
 		t.Fatal(err)
@@ -456,6 +449,7 @@ func TestRemoteAddRepairsPartialConfigAndPreservesComments(t *testing.T) {
 		t.Run(advanced, func(t *testing.T) {
 			c := fixture(t)
 			c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+			c.writeLegacyDeclaration(t)
 			shared := filepath.Join(c.Source, ".awl", "project.yaml")
 			local := filepath.Join(c.Source, ".git", "awl", "local.yaml")
 			// Simulate an interrupted two-file update using the same non-destructive injection step.
@@ -491,7 +485,7 @@ func TestRemoteAddRepairsPartialConfigAndPreservesComments(t *testing.T) {
 			if _, err := parseLocal(local); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := parseShared(shared); err != nil {
+			if _, _, _, err := parseSharedTarget(shared); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -527,6 +521,96 @@ func TestConcurrentIdenticalRemoteAdd(t *testing.T) {
 	}
 	if statuses["remote_added"] != 1 || statuses["remote_unchanged"] != 1 {
 		t.Fatalf("race outcomes: %+v", statuses)
+	}
+}
+
+// A racing init must never leave a second managed store or surface a raw
+// filesystem error: the loser either reuses the winner's binding or fails with
+// a domain conflict.
+// While init.lock is held, a re-init must wait rather than act on the state it
+// read before locking. After the lock is released it re-reads the canonical
+// binding and observes a writer's update instead of failing or overwriting it.
+func TestReinitReReadsBindingUnderLock(t *testing.T) {
+	c := fixture(t)
+	first := c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	if first.Status != "initialized" {
+		t.Fatalf("initial setup: %+v", first)
+	}
+	localPath := filepath.Join(c.Source, ".git", "awl", "local.yaml")
+	unlock, err := flock(filepath.Join(c.Source, ".git", "awl", "init.lock"))
+	if err != nil {
+		t.Fatalf("lock init.lock: %v", err)
+	}
+	type outcome struct {
+		code int
+		out  []byte
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		code, out, _ := c.call(nil, "init", "--json")
+		done <- outcome{code, out}
+	}()
+	// Give init time to read its preflight and block on init.lock. While the
+	// lock is held the binding changes directly: init must not return before
+	// the lock is released.
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case r := <-done:
+		unlock()
+		t.Fatalf("reinit finished without holding init.lock: %d %s", r.code, r.out)
+	default:
+	}
+	before, err := parseLocal(localPath)
+	if err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	updated := []byte("schema: 1\nbinding:\n  slug: demo\n  remote: git@example.invalid:racy.git\nstorage:\n  localRepo: " + before.LocalRepo + "\n")
+	if err := os.WriteFile(localPath, updated, 0600); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	unlock()
+	r := <-done
+	if r.code != 0 || !bytes.Contains(r.out, []byte(`"status":"initialized"`)) {
+		t.Fatalf("reinit rejected or failed: %d %s", r.code, r.out)
+	}
+	if bind, err := parseLocal(localPath); err != nil || bind.Remote != "git@example.invalid:racy.git" {
+		t.Fatalf("reinit did not observe the locked binding: %+v %v", bind, err)
+	}
+}
+
+func TestConcurrentIdenticalInitCreatesOneStore(t *testing.T) {
+	c := fixture(t)
+	type outcome struct {
+		code   int
+		output []byte
+		stderr string
+	}
+	resultCh := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			code, out, err := c.call(nil, "init", "--slug", "demo", "--json")
+			resultCh <- outcome{code, out, err}
+		}()
+	}
+	succeeded := 0
+	for range 2 {
+		r := <-resultCh
+		switch {
+		case r.code == 0:
+			succeeded++
+		case bytes.Contains(r.output, []byte("PROJECT_CONFLICT")):
+		default:
+			t.Fatalf("racing init failed unexpectedly: %d %s %s", r.code, r.output, r.stderr)
+		}
+	}
+	if succeeded == 0 {
+		t.Fatal("no racing init succeeded")
+	}
+	entries, err := os.ReadDir(filepath.Join(c.Data, "awl", "repos"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("racing init left %d managed stores: %v", len(entries), err)
 	}
 }
 
@@ -653,4 +737,38 @@ func TestGitRefPublishedDespiteFailedSubprocessResponse(t *testing.T) {
 	if got := c.read(t, "Specs/confirmed.md"); !bytes.Equal(got, content) {
 		t.Fatalf("confirmed commit did not preserve Markdown: %q", got)
 	}
+}
+
+// writeLegacyDeclarationBody materializes an optional legacy .awl/project.yaml
+// declaration, mirroring an installation that still tracks one. Ordinary init
+// never creates this file.
+func (c testCLI) writeLegacyDeclarationBody(t *testing.T, body string) string {
+	t.Helper()
+	dir := filepath.Join(c.Source, ".awl")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "project.yaml")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// writeLegacyDeclaration writes a declaration coherent with the canonical
+// binding already created by init.
+func (c testCLI) writeLegacyDeclaration(t *testing.T) string {
+	t.Helper()
+	bind, err := parseLocal(filepath.Join(c.Source, ".git", "awl", "local.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "schema: 1\nproject:\n  slug: " + bind.Slug + "\n"
+	if bind.Remote != "" {
+		body += "storage:\n  remote: " + bind.Remote + "\n"
+		if bind.RemoteBranch != defaultRemoteBranch {
+			body += "  remoteBranch: " + bind.RemoteBranch + "\n"
+		}
+	}
+	return c.writeLegacyDeclarationBody(t, body)
 }

@@ -41,11 +41,11 @@ func TestCLIContractRemoteSetBranchPreservesManagedHistory(t *testing.T) {
 		t.Fatalf("return to default branch: %+v", got)
 	}
 	assertRemoteBranch(t, c, url, "awl")
-	for _, path := range []string{shared, local} {
-		content, err := os.ReadFile(path)
-		if err != nil || bytes.Contains(content, []byte("remoteBranch:")) {
-			t.Fatalf("default branch must remain implicit: %s: %q %v", path, content, err)
-		}
+	if _, err := os.Lstat(shared); !os.IsNotExist(err) {
+		t.Fatalf("set-branch must not create a legacy declaration: %v", err)
+	}
+	if content, err := os.ReadFile(local); err != nil || bytes.Contains(content, []byte("remoteBranch:")) {
+		t.Fatalf("default branch must remain implicit: %q %v", content, err)
 	}
 }
 
@@ -53,6 +53,7 @@ func TestCLIContractRemoteSetBranchPreservesCommentsAndCRLF(t *testing.T) {
 	c := fixture(t)
 	url := "git@example.invalid:team/worklogs.git"
 	c.mustCall(t, nil, "init", "--slug", "demo", "--remote", url, "--json")
+	c.writeLegacyDeclaration(t)
 	shared, local := remoteBranchPaths(c)
 	for _, path := range []string{shared, local} {
 		original, err := os.ReadFile(path)
@@ -82,6 +83,7 @@ func TestCLIContractRemoteSetBranchRecoversOneFileInterruption(t *testing.T) {
 			c := fixture(t)
 			url := "git@example.invalid:team/worklogs.git"
 			c.mustCall(t, nil, "init", "--slug", "demo", "--remote", url, "--json")
+			c.writeLegacyDeclaration(t)
 			shared, local := remoteBranchPaths(c)
 			path := shared
 			if advanced == "local" {
@@ -135,6 +137,7 @@ func TestCLIContractRemoteSetBranchRejectsUnsafeRequests(t *testing.T) {
 	if rc != 2 || !bytes.Contains(out, []byte("USAGE")) {
 		t.Fatalf("unexpected option accepted: %d %q", rc, out)
 	}
+	c.writeLegacyDeclaration(t)
 	original, err := os.ReadFile(shared)
 	if err != nil {
 		t.Fatal(err)
@@ -190,11 +193,11 @@ func TestCLIContractRemoteSetBranchRejectsMissingManagedStore(t *testing.T) {
 	if rc != 2 || !bytes.Contains(out, []byte("MANAGED_REPO_MISSING")) {
 		t.Fatalf("missing managed store was silently replaced: %d %q", rc, out)
 	}
-	for _, path := range []string{shared, local} {
-		body, err := os.ReadFile(path)
-		if err != nil || strings.Contains(string(body), "remoteBranch:") {
-			t.Fatalf("modified binding despite missing managed store: %s %v", path, err)
-		}
+	if _, err := os.Lstat(shared); !os.IsNotExist(err) {
+		t.Fatalf("set-branch must not create a legacy declaration: %v", err)
+	}
+	if body, err := os.ReadFile(local); err != nil || strings.Contains(string(body), "remoteBranch:") {
+		t.Fatalf("modified binding despite missing managed store: %v", err)
 	}
 }
 

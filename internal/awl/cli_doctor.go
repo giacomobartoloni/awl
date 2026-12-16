@@ -157,6 +157,8 @@ func (r *doctorReport) inspect(explicit string) {
 	}
 	r.add("configuration.context", "pass", "", "Source Git worktree and common directory resolved.", "")
 
+	// The canonical binding is authoritative; a legacy source declaration is
+	// optional and only reported when it is unsafe or incoherent.
 	shared, err := doctorConfigPresent(filepath.Join(root, ".awl", "project.yaml"))
 	if err != nil {
 		r.bindingFailure("UNSAFE_PATH", "Source project configuration is unsafe or inaccessible.")
@@ -167,13 +169,13 @@ func (r *doctorReport) inspect(explicit string) {
 		r.bindingFailure("UNSAFE_PATH", "Canonical local binding is unsafe or inaccessible.")
 		return
 	}
-	if !shared && !local && explicit == "" {
+	if !local && !shared && explicit == "" {
 		r.add("configuration.binding", "warn", "PROJECT_NOT_INITIALIZED", "Project is not initialized.", "Run awl init when initialization is intended.")
 		r.skipBindingDependents("Project is not initialized.")
 		return
 	}
-	if !shared || !local {
-		r.bindingFailure("PROJECT_NOT_INITIALIZED", "Project configuration or canonical local binding is missing.")
+	if !local {
+		r.bindingFailure("PROJECT_NOT_INITIALIZED", "Canonical local binding is missing.")
 		return
 	}
 	p, err := resolve(explicit)
@@ -190,7 +192,7 @@ func (r *doctorReport) inspect(explicit string) {
 		return
 	}
 	r.Project = p.Slug
-	r.add("configuration.binding", "pass", "", "Project configuration and canonical binding agree.", "")
+	r.add("configuration.binding", "pass", "", "Canonical local binding resolved for the source repository.", "")
 	r.Readiness = doctorReadiness{"blocked", "blocked", "not_checked"}
 
 	ignoreOK := r.inspectIgnore(p)
@@ -229,7 +231,7 @@ func doctorBindingMessage(code string) string {
 	case "PROJECT_NOT_RESOLVED":
 		return "Requested project does not match the current source project."
 	case "PROJECT_NOT_INITIALIZED":
-		return "Source project configuration or canonical binding is missing."
+		return "The canonical local binding is missing."
 	case "INVALID_CONFIG", "INVALID_REMOTE", "INVALID_REMOTE_BRANCH":
 		return "Project configuration or local binding contains unsupported or invalid values."
 	case "LOCAL_CONFIG_CONFLICT":
@@ -286,7 +288,7 @@ func doctorConfigPresent(path string) (bool, error) {
 }
 
 func (r *doctorReport) inspectIgnore(p project) bool {
-	tracked, err := gitSource(p.Root, "ls-files", "--cached", "--", localConfigIgnoreRule)
+	tracked, err := gitSource(p.Root, "ls-files", "--cached", "--", localConfigLinkPath)
 	if err != nil {
 		r.add("configuration.gitignore", "fail", "GITIGNORE_CHECK_FAILED", "Cannot check local configuration tracking.", "Inspect the source Git index.")
 		return false
@@ -295,7 +297,13 @@ func (r *doctorReport) inspectIgnore(p project) bool {
 		r.add("configuration.gitignore", "fail", "LOCAL_CONFIG_CONFLICT", "Personal configuration is tracked by source Git.", "Review exposure and untrack explicitly; doctor will not change the index.")
 		return false
 	}
-	_, err = gitSource(p.Root, "check-ignore", "-q", "--", localConfigIgnoreRule)
+	// AWL requires no file in the source working tree. The optional local.yaml
+	// symlink is only inspected when the user created it.
+	if _, err := os.Lstat(filepath.Join(p.Root, ".awl", "local.yaml")); os.IsNotExist(err) {
+		r.add("configuration.gitignore", "pass", "", "Source working tree contains no AWL configuration file.", "")
+		return true
+	}
+	_, err = gitSource(p.Root, "check-ignore", "-q", "--", localConfigLinkPath)
 	switch {
 	case err == nil:
 		r.add("configuration.gitignore", "pass", "", "Personal configuration entry point is Git-ignored.", "")
