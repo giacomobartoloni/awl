@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 type testCLI struct{ Binary, Source, Data string }
@@ -521,6 +523,63 @@ func TestConcurrentIdenticalRemoteAdd(t *testing.T) {
 // A racing init must never leave a second managed store or surface a raw
 // filesystem error: the loser either reuses the winner's binding or fails with
 // a domain conflict.
+// While init.lock is held, a re-init must wait rather than act on the state it
+// read before locking. After the lock is released it re-reads the canonical
+// binding and observes a writer's update instead of failing or overwriting it.
+func TestReinitReReadsBindingUnderLock(t *testing.T) {
+	c := fixture(t)
+	first := c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	if first.Status != "initialized" {
+		t.Fatalf("initial setup: %+v", first)
+	}
+	localPath := filepath.Join(c.Source, ".git", "awl", "local.yaml")
+	lock := filepath.Join(c.Source, ".git", "awl", "init.lock")
+	file, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatalf("lock init.lock: %v", err)
+	}
+	type outcome struct {
+		code int
+		out  []byte
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		code, out, _ := c.call(nil, "init", "--json")
+		done <- outcome{code, out}
+	}()
+	// Give init time to read its preflight and block on init.lock. While the
+	// lock is held the binding changes directly: init must not return before
+	// the lock is released.
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case r := <-done:
+		t.Fatalf("reinit finished without holding init.lock: %d %s", r.code, r.out)
+	default:
+	}
+	before, err := parseLocal(localPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := []byte("schema: 1\nbinding:\n  slug: demo\n  remote: git@example.invalid:racy.git\nstorage:\n  localRepo: " + before.LocalRepo + "\n")
+	if err := os.WriteFile(localPath, updated, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	r := <-done
+	if r.code != 0 || !bytes.Contains(r.out, []byte(`"status":"initialized"`)) {
+		t.Fatalf("reinit rejected or failed: %d %s", r.code, r.out)
+	}
+	if bind, err := parseLocal(localPath); err != nil || bind.Remote != "git@example.invalid:racy.git" {
+		t.Fatalf("reinit did not observe the locked binding: %+v %v", bind, err)
+	}
+}
+
 func TestConcurrentIdenticalInitCreatesOneStore(t *testing.T) {
 	c := fixture(t)
 	type outcome struct {

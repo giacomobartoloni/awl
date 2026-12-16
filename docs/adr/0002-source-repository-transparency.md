@@ -25,7 +25,7 @@ The canonical local binding `<git-common-dir>/awl/local.yaml` is the **sole oper
 1. **Canonical binding is authoritative.** Resolution reads the canonical binding only. It is shared by all linked worktrees of the same Git repository and is independent of the checked-out branch.
 2. **Legacy declaration is optional.** `.awl/project.yaml` is deprecated but supported as a read-only legacy declaration. When present it is validated against the binding; any slug, remote URL or branch difference fails closed with `PROJECT_CONFLICT`; malformed content fails with an invalid-configuration error. When absent, resolution succeeds.
 3. **No source working-tree writes.** `init` does not create `.awl/`, `.awl/project.yaml` or `.gitignore` content, and never modifies existing `.gitignore` bytes. `--no-update-gitignore` is accepted as a deprecated no-op.
-4. **No destructive migration.** Existing legacy declarations are neither deleted nor rewritten by ordinary resolution. Configuration writers repair only an empty legacy remote field so an existing installation stays coherent, and never create the file.
+4. **No destructive migration.** Ordinary resolution never writes a legacy declaration. Explicit configuration commands may update one that already exists, and never create it: `remote add` fills only an empty legacy `storage.remote`/`storage.remoteBranch`; `remote set-branch` may also rewrite a non-empty legacy `storage.remoteBranch` in the invoking worktree so the declaration stays coherent with the canonical binding. `init` never writes it.
 5. **Explicit association.** A fresh clone is not automatically associated with an existing memory store. Initialization and remote configuration remain explicit; no global registry, discovery, or implicit initialization is introduced.
 
 ### Resolution matrix
@@ -53,8 +53,11 @@ The canonical local binding `<git-common-dir>/awl/local.yaml` is the **sole oper
 
 - Configuration no longer travels through Git. A new clone on another machine must be initialized and bound explicitly. This is accepted: cloning a repository should not silently attach it to a possibly private memory store.
 - A legacy declaration can still be committed by users; it is tolerated, validated and documented as deprecated, not removed.
+- Configuration commands update only the declaration in the invoking worktree. Another linked worktree whose committed declaration still names the previous remote or branch fails closed with `PROJECT_CONFLICT` until its declaration is made coherent (update it or check out a branch without it); AWL does not rewrite sibling working trees.
+- A canonical binding that is a symlink or non-regular file, or a configuration directory replaced by a symlink, is rejected with `UNSAFE_PATH` before any read.
 - Doctor and recovery must treat the declaration as optional; their diagnostics changed accordingly.
 - If a future requirement for portable configuration appears, it must be satisfied without reintroducing a mandatory source file.
+- `init` reads and validates configuration again under `init.lock` before reusing or creating state, so a concurrent configuration change is observed or fails closed rather than being overwritten.
 
 ## Alternatives considered
 

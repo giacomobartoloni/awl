@@ -85,6 +85,42 @@ func TestCLIContractLegacyDeclarationWithoutBindingIsNotInitialized(t *testing.T
 	c.mustCall(t, []byte("created"), "create", "Docs/one.md", "--json")
 }
 
+// Configuration writers update the canonical binding and the declaration in
+// the invoking worktree only. A sibling linked worktree that still carries the
+// previous declaration fails closed rather than resolving a drifted project;
+// reverting or updating that declaration restores resolution without
+// rewriting sibling working trees.
+func TestCLIContractLegacyDeclarationInSiblingWorktreeStaysFailClosed(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	c.mustCall(t, []byte("shared"), "create", "Docs/one.md", "--json")
+	c.git(t, "commit", "-q", "--allow-empty", "-m", "fixture work")
+	linked := filepath.Join(filepath.Dir(c.Source), "linked")
+	c.git(t, "worktree", "add", "-q", "-b", "sibling", linked)
+	sibling := c
+	sibling.Source = linked
+	sibDecl := sibling.writeLegacyDeclarationBody(t, "schema: 1\nproject:\n  slug: demo\n")
+
+	// The writer runs in the main worktree and repairs its own declaration,
+	// never the sibling's.
+	c.writeLegacyDeclaration(t)
+	c.mustCall(t, nil, "remote", "add", "git@example.invalid:demo-worklog.git", "--json")
+	rc, out, _ := sibling.call(nil, "ls", "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("PROJECT_CONFLICT")) {
+		t.Fatalf("sibling worktree with stale declaration resolved: %d %s", rc, out)
+	}
+	// The sibling's file was not touched; once it matches the binding, it
+	// resolves again without reinitialization.
+	body, err := os.ReadFile(sibDecl)
+	if err != nil || bytes.Contains(body, []byte("remote:")) {
+		t.Fatalf("writer modified sibling working tree declaration: %q %v", body, err)
+	}
+	sibling.writeLegacyDeclarationBody(t, "schema: 1\nproject:\n  slug: demo\nstorage:\n  remote: git@example.invalid:demo-worklog.git\n")
+	if got := sibling.read(t, "Docs/one.md"); string(got) != "shared" {
+		t.Fatalf("coherent sibling did not resolve: %q", got)
+	}
+}
+
 // A checkout that still carries a slug-only declaration is configured in two
 // explicit steps: init creates the binding and leaves the declaration alone,
 // then remote add fills both files. Init must not absorb a remote on its own,

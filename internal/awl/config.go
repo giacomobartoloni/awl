@@ -210,7 +210,18 @@ func resolveBinding(explicit string) (project, error) {
 	if e != nil {
 		return project{}, e
 	}
-	bind, e := parseLocal(filepath.Join(common, "awl", "local.yaml"))
+	configDir := filepath.Join(common, "awl")
+	st, e := os.Lstat(configDir)
+	if os.IsNotExist(e) {
+		return project{}, fail("PROJECT_NOT_INITIALIZED", "missing canonical local binding; run awl init")
+	}
+	if e != nil {
+		return project{}, e
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return project{}, fail("UNSAFE_PATH", "configuration directory is not an ordinary directory")
+	}
+	bind, e := parseLocal(filepath.Join(configDir, "local.yaml"))
 	if e != nil {
 		if os.IsNotExist(e) {
 			return project{}, fail("PROJECT_NOT_INITIALIZED", "missing canonical local binding; run awl init")
