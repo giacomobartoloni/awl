@@ -17,8 +17,12 @@ func TestSemanticModelCacheRootUsesPlatformDefault(t *testing.T) {
 	cacheHome := t.TempDir()
 	setSemanticModelUserDirectories(t, configHome, cacheHome)
 
+	cacheRoot, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := semanticModelCacheRoot()
-	want := filepath.Join(cacheHome, "awl", "models")
+	want := filepath.Join(cacheRoot, "awl", "models")
 	if err != nil || got != want {
 		t.Fatalf("semantic model cache root=%q, want %q, err=%v", got, want, err)
 	}
@@ -30,7 +34,11 @@ func TestSemanticModelCacheRootReadsGeneralUserConfig(t *testing.T) {
 	customCache := filepath.Join(t.TempDir(), "models with spaces")
 	setSemanticModelUserDirectories(t, configHome, cacheHome)
 
-	configPath := filepath.Join(configHome, "awl", "config.yaml")
+	userConfigHome, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(userConfigHome, "awl", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +56,11 @@ func TestSemanticModelCacheRootReadsGeneralUserConfig(t *testing.T) {
 func TestSemanticModelCacheRootRejectsRelativeUserSetting(t *testing.T) {
 	configHome := t.TempDir()
 	setSemanticModelUserDirectories(t, configHome, t.TempDir())
-	configPath := filepath.Join(configHome, "awl", "config.yaml")
+	userConfigHome, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(userConfigHome, "awl", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +79,11 @@ func TestPinnedSemanticDownloadUsesConfiguredCacheRoot(t *testing.T) {
 	customCache := filepath.Join(t.TempDir(), "configured models")
 	setSemanticModelUserDirectories(t, configHome, cacheHome)
 
-	configPath := filepath.Join(configHome, "awl", "config.yaml")
+	userConfigHome, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(userConfigHome, "awl", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +116,7 @@ func TestPinnedSemanticDownloadUsesConfiguredCacheRoot(t *testing.T) {
 
 func setSemanticModelUserDirectories(t *testing.T, configHome, cacheHome string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	t.Setenv("HOME", cacheHome)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	t.Setenv("XDG_CACHE_HOME", cacheHome)
 	t.Setenv("AppData", configHome)
