@@ -6,8 +6,26 @@ import (
 	"strings"
 )
 
+// readConfigFile reads a configuration file only after confirming that it is
+// an ordinary, non-symlink file. This keeps a symlink or FIFO at a
+// configuration path from redirecting or blocking a command that resolves
+// project configuration.
+func readConfigFile(file string) ([]byte, error) {
+	// The Git common directory may live under a symlinked home or mount. Only
+	// the file itself is required to be an ordinary regular file: a symlink or
+	// FIFO must never redirect or block configuration parsing.
+	info, e := os.Lstat(file)
+	if e != nil {
+		return nil, e
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fail("UNSAFE_PATH", "configuration is not an ordinary file")
+	}
+	return os.ReadFile(file)
+}
+
 func configRead(file string, allowed map[string]bool) (map[string]string, error) {
-	b, e := os.ReadFile(file)
+	b, e := readConfigFile(file)
 	if e != nil {
 		return nil, e
 	}
@@ -61,11 +79,6 @@ func configRead(file string, allowed map[string]bool) (map[string]string, error)
 	}
 	return m, nil
 }
-func parseShared(path string) (string, string, error) {
-	slug, remote, _, e := parseSharedTarget(path)
-	return slug, remote, e
-}
-
 func parseSharedTarget(path string) (string, string, string, error) {
 	m, e := configRead(path, map[string]bool{
 		"project": true, "storage": true, "schema": true,

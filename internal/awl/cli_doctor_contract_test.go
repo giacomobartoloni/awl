@@ -126,7 +126,8 @@ func TestCLIContractDoctorReadOnlyAndRedacted(t *testing.T) {
 
 func TestCLIContractDoctorWarningsAndFailures(t *testing.T) {
 	c := fixture(t)
-	c.mustCall(t, nil, "init", "--slug", "demo", "--no-update-gitignore", "--json")
+	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	c.writeLegacyDeclaration(t)
 	c.git(t, "config", "user.name", "")
 	r := readDoctor(t, c, 0, "doctor", "--json")
 	requireDoctorCheck(t, r, "environment.identity", "warn", "IDENTITY_UNAVAILABLE")
@@ -185,8 +186,7 @@ func TestCLIContractDoctorLinkedWorktreeAndTrackedLocalConfig(t *testing.T) {
 	c := fixture(t)
 	c.init(t)
 	created := c.mustCall(t, []byte("Shared worklog\n"), "create", "Notes/shared.md", "--json")
-	c.git(t, "add", ".awl/project.yaml", ".gitignore")
-	c.git(t, "commit", "-q", "-m", "fixture project")
+	c.git(t, "commit", "-q", "--allow-empty", "-m", "fixture project")
 	linked := c
 	linked.Source = filepath.Join(filepath.Dir(c.Source), "linked")
 	c.git(t, "worktree", "add", "-q", "-b", "linked", linked.Source)
@@ -197,6 +197,9 @@ func TestCLIContractDoctorLinkedWorktreeAndTrackedLocalConfig(t *testing.T) {
 	// A tracked optional local path is unsafe even if it is absent from
 	// the working tree and the ordinary resolver accepts the binding.
 	local := filepath.Join(linked.Source, ".awl", "local.yaml")
+	if err := os.MkdirAll(filepath.Dir(local), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(local, []byte("fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -253,6 +256,7 @@ func TestCLIContractDoctorCheckpointIsLocalObservation(t *testing.T) {
 func TestCLIContractDoctorUnsafeConfigurationAndPromisorStore(t *testing.T) {
 	c := fixture(t)
 	c.init(t)
+	c.writeLegacyDeclaration(t)
 	projectFile := filepath.Join(c.Source, ".awl", "project.yaml")
 	if err := os.Rename(projectFile, projectFile+".saved"); err != nil {
 		t.Fatal(err)

@@ -91,22 +91,20 @@ func setRemoteBranch(requested, explicit string) (project, bool, error) {
 
 	sharedPath := filepath.Join(root, ".awl", "project.yaml")
 	localPath := filepath.Join(commonDir, "local.yaml")
-	for _, path := range []string{sharedPath, localPath} {
-		st, e := os.Lstat(path)
-		if os.IsNotExist(e) {
-			return project{}, false, fail("PROJECT_NOT_INITIALIZED", "missing project configuration; run awl init")
-		}
-		if e != nil {
-			return project{}, false, e
-		}
-		if !st.Mode().IsRegular() {
-			return project{}, false, fail("UNSAFE_PATH", "configuration must be an ordinary file")
-		}
+	st, err := os.Lstat(localPath)
+	if os.IsNotExist(err) {
+		return project{}, false, fail("PROJECT_NOT_INITIALIZED", "missing canonical binding; run awl init")
+	}
+	if err != nil {
+		return project{}, false, err
+	}
+	if !st.Mode().IsRegular() {
+		return project{}, false, fail("UNSAFE_PATH", "configuration must be an ordinary file")
 	}
 	if err := validateOptionalLocalLink(root, common); err != nil {
 		return project{}, false, err
 	}
-	slug, remote, sharedBranch, err := parseSharedTarget(sharedPath)
+	legacy, legacyPresent, err := readLegacyProject(sharedPath)
 	if err != nil {
 		return project{}, false, err
 	}
@@ -114,25 +112,46 @@ func setRemoteBranch(requested, explicit string) (project, bool, error) {
 	if err != nil {
 		return project{}, false, err
 	}
-	if (explicit != "" && explicit != slug) || bind.Slug != slug || bind.Remote != remote {
+	if (explicit != "" && explicit != bind.Slug) || legacyPresent && legacy.Slug != bind.Slug {
 		return project{}, false, fail("PROJECT_CONFLICT", "remote branch update requires matching project and remote URL bindings")
 	}
-	if remote == "" {
+	if legacyPresent && legacy.Remote != bind.Remote {
+		return project{}, false, fail("PROJECT_CONFLICT", "remote branch update requires matching project and remote URL bindings")
+	}
+	if bind.Remote == "" {
 		return project{}, false, fail("REMOTE_NOT_CONFIGURED", "configure a Git remote with awl remote add first")
 	}
-	p := project{Root: root, Common: common, Slug: slug, Remote: remote, RemoteBranch: requested, GitDir: bind.LocalRepo}
-	st, err := os.Lstat(bind.LocalRepo)
+	p := project{Root: root, Common: common, Slug: bind.Slug, Remote: bind.Remote, RemoteBranch: requested, GitDir: bind.LocalRepo}
+	st, err = os.Lstat(bind.LocalRepo)
 	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return project{}, false, fail("MANAGED_REPO_MISSING", "configured managed repository unavailable")
 	}
 	if _, err := headCommit(p); err != nil {
 		return project{}, false, err
 	}
-	if sharedBranch == requested && bind.RemoteBranch == requested {
-		return p, false, nil
+	// The canonical binding is authoritative; a legacy declaration is kept
+	// coherent only when it already exists in the invoking worktree.
+	type branchTarget struct{ path, branch string }
+	targets := []branchTarget{{localPath, bind.RemoteBranch}}
+	if legacyPresent {
+		targets = append([]branchTarget{{sharedPath, legacy.RemoteBranch}}, targets...)
 	}
-	if sharedBranch != bind.RemoteBranch && sharedBranch != requested && bind.RemoteBranch != requested {
-		return project{}, false, fail("PROJECT_CONFLICT", "both remote branch bindings disagree with the requested branch")
+	previous := ""
+	pending := false
+	for _, target := range targets {
+		if target.branch == requested {
+			continue
+		}
+		// Every target must either already carry the requested branch or still
+		// carry one single previous branch; a third value is a conflict.
+		if previous != "" && target.branch != previous {
+			return project{}, false, fail("PROJECT_CONFLICT", "remote branch bindings disagree with the requested branch")
+		}
+		previous = target.branch
+		pending = true
+	}
+	if !pending {
+		return p, false, nil
 	}
 	verified, err := gitText(bind.LocalRepo, nil, nil, "for-each-ref", "--format=%(objectname)", syncVerifiedRef)
 	if err != nil {
@@ -141,23 +160,19 @@ func setRemoteBranch(requested, explicit string) (project, bool, error) {
 	if verified != "" {
 		return project{}, false, fail("REMOTE_BRANCH_MIGRATION_REQUIRED", "the previous remote branch has verified history; an explicit history migration is required")
 	}
-	for _, path := range []string{sharedPath, localPath} {
-		before, e := os.ReadFile(path)
+	for _, target := range targets {
+		if target.branch == requested {
+			continue
+		}
+		before, e := os.ReadFile(target.path)
 		if e != nil {
 			return project{}, false, e
-		}
-		current := sharedBranch
-		if path == localPath {
-			current = bind.RemoteBranch
-		}
-		if current == requested {
-			continue
 		}
 		after, e := withRemoteBranch(before, requested)
 		if e != nil {
 			return project{}, false, e
 		}
-		if e := replaceConfigAtomically(path, before, after); e != nil {
+		if e := replaceConfigAtomically(target.path, before, after); e != nil {
 			return project{}, false, e
 		}
 	}

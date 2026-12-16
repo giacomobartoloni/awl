@@ -13,12 +13,18 @@ func remoteBranchPaths(c testCLI) (string, string) {
 		filepath.Join(c.Source, ".git", "awl", "local.yaml")
 }
 
+// assertRemoteBranch checks the authoritative canonical binding and, when the
+// fixture still keeps one, the optional legacy declaration.
 func assertRemoteBranch(t *testing.T, c testCLI, url, branch string) {
 	t.Helper()
 	shared, local := remoteBranchPaths(c)
-	slug, actualURL, actualBranch, err := parseSharedTarget(shared)
-	if err != nil || slug != "demo" || actualURL != url || actualBranch != branch {
-		t.Fatalf("shared target: slug=%q remote=%q branch=%q err=%v", slug, actualURL, actualBranch, err)
+	if _, statErr := os.Lstat(shared); statErr == nil {
+		slug, actualURL, actualBranch, err := parseSharedTarget(shared)
+		if err != nil || slug != "demo" || actualURL != url || actualBranch != branch {
+			t.Fatalf("shared target: slug=%q remote=%q branch=%q err=%v", slug, actualURL, actualBranch, err)
+		}
+	} else if !os.IsNotExist(statErr) {
+		t.Fatal(statErr)
 	}
 	bind, err := parseLocal(local)
 	if err != nil || bind.Slug != "demo" || bind.Remote != url || bind.RemoteBranch != branch {
@@ -35,14 +41,15 @@ func TestCLIContractRemoteBranchDefaultsToLegacyAwl(t *testing.T) {
 	}
 	assertRemoteBranch(t, c, url, "awl")
 	shared, local := remoteBranchPaths(c)
-	for _, path := range []string{shared, local} {
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(body, []byte("remoteBranch:")) {
-			t.Fatalf("legacy config unexpectedly rewritten: %s: %q", path, body)
-		}
+	if _, err := os.Lstat(shared); !os.IsNotExist(err) {
+		t.Fatalf("remote add must not create a legacy declaration: %v", err)
+	}
+	body, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(body, []byte("remoteBranch:")) {
+		t.Fatalf("default branch must be stored by omission: %q", body)
 	}
 	if got := c.mustCall(t, nil, "remote", "add", url, "--branch", "awl", "--json"); got.Status != "remote_unchanged" {
 		t.Fatalf("explicit legacy target: %+v", got)
@@ -118,6 +125,7 @@ func TestCLIContractRemoteBranchAddIsIdempotentAndImmutable(t *testing.T) {
 func TestCLIContractRemoteBranchRejectsInvalidNamesAndNoRemote(t *testing.T) {
 	c := fixture(t)
 	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	c.writeLegacyDeclaration(t)
 	shared, local := remoteBranchPaths(c)
 	beforeShared, err := os.ReadFile(shared)
 	if err != nil {
@@ -155,6 +163,7 @@ func TestCLIContractRemoteBranchRepairsInterruptedConfig(t *testing.T) {
 		t.Run(advanced, func(t *testing.T) {
 			c := fixture(t)
 			c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+			c.writeLegacyDeclaration(t)
 			shared, local := remoteBranchPaths(c)
 			target, section := shared, "storage"
 			if advanced == "local" {
@@ -209,6 +218,7 @@ func TestCLIContractRemoteBranchDetectsProjectBindingMismatch(t *testing.T) {
 	c := fixture(t)
 	url := "git@example.invalid:team/worklogs.git"
 	c.mustCall(t, nil, "init", "--slug", "demo", "--remote", url, "--remote-branch", "worklogs/api", "--json")
+	c.writeLegacyDeclaration(t)
 	shared, _ := remoteBranchPaths(c)
 	b, err := os.ReadFile(shared)
 	if err != nil {

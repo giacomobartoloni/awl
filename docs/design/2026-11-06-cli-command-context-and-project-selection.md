@@ -1,3 +1,5 @@
+> **Superseded in part on 2026-12-16:** the mandatory `.awl/project.yaml` declaration and the default `.gitignore` edit described below are deprecated by [ADR 0002](../adr/0002-source-repository-transparency.md). The Git common-dir binding is now the sole operational source of project configuration; a present legacy declaration is validated but never required.
+
 # CLI Command Context and Project Selection — Proposal
 
 **Status:** owner-selected top-level command shape and implicit-project behavior; remaining concrete command details proposed for review, **not implemented**.  

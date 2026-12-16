@@ -54,15 +54,17 @@ func recoverManaged(explicit string) (project, string, error) {
 	}
 	defer unlockInit()
 
-	// Preflight before parsing: never read a FIFO or redirected config.
-	for _, path := range []string{filepath.Join(root, ".awl", "project.yaml"), filepath.Join(dir, "local.yaml")} {
-		ok, e := doctorConfigPresent(path)
-		if e != nil {
-			return project{}, "", fail("UNSAFE_PATH", "recovery requires ordinary accessible configuration files")
-		}
-		if !ok {
-			return project{}, "", fail("PROJECT_NOT_INITIALIZED", "recover requires existing project configuration and canonical binding")
-		}
+	// Preflight before parsing: never read a FIFO or redirected config. The
+	// canonical binding is required; a legacy source declaration is optional.
+	if _, e := doctorConfigPresent(filepath.Join(root, ".awl", "project.yaml")); e != nil {
+		return project{}, "", fail("UNSAFE_PATH", "recovery requires ordinary accessible configuration files")
+	}
+	ok, e := doctorConfigPresent(filepath.Join(dir, "local.yaml"))
+	if e != nil {
+		return project{}, "", fail("UNSAFE_PATH", "recovery requires ordinary accessible configuration files")
+	}
+	if !ok {
+		return project{}, "", fail("PROJECT_NOT_INITIALIZED", "recover requires an existing canonical binding")
 	}
 	p, err := resolveBinding(explicit)
 	if err != nil {
