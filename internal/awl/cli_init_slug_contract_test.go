@@ -40,8 +40,8 @@ func TestCLIContractInitDerivesSlugFromSourceRepository(t *testing.T) {
 				t.Fatalf("derived project mismatch: %+v, want %q", res, tc.slug)
 			}
 			shared, err := os.ReadFile(filepath.Join(c.Source, ".awl", "project.yaml"))
-			if err != nil || !bytes.Contains(shared, []byte("  slug: "+tc.slug+"\n")) {
-				t.Fatalf("source project binding is wrong: %v %q", err, shared)
+			if err == nil || !os.IsNotExist(err) {
+				t.Fatalf("init must not create a source project declaration: %v %q", err, shared)
 			}
 			local, err := os.ReadFile(filepath.Join(c.Source, ".git", "awl", "local.yaml"))
 			if err != nil || !bytes.Contains(local, []byte("  slug: "+tc.slug+"\n")) {
@@ -50,6 +50,9 @@ func TestCLIContractInitDerivesSlugFromSourceRepository(t *testing.T) {
 			matches, err := filepath.Glob(filepath.Join(c.Data, "awl", "repos", tc.slug+"-*"))
 			if err != nil || len(matches) != 1 {
 				t.Fatalf("unexpected managed store location: %v %v", err, matches)
+			}
+			if _, err := os.Lstat(filepath.Join(c.Source, ".gitignore")); !os.IsNotExist(err) {
+				t.Fatalf("init must not create source .gitignore: %v", err)
 			}
 			content := []byte("# No explicit slug\n")
 			c.mustCall(t, content, "create", "Activities/first.md", "--json")
@@ -96,8 +99,7 @@ func TestCLIContractInitWithoutSlugReusesBindingAcrossLinkedWorktrees(t *testing
 	if first.Project != "my-current-repo" {
 		t.Fatalf("unexpected initial slug: %+v", first)
 	}
-	c.git(t, "add", ".awl/project.yaml")
-	c.git(t, "commit", "-q", "-m", "share project binding")
+	c.git(t, "commit", "-q", "--allow-empty", "-m", "fixture initial commit")
 	linkedPath := filepath.Join(filepath.Dir(c.Source), "different-branch-name")
 	c.git(t, "worktree", "add", "-q", "-b", "linked", linkedPath)
 	linked := c
@@ -160,8 +162,11 @@ func TestCLIContractInitDerivedSlugFromUninitializedLinkedWorktree(t *testing.T)
 		t.Fatalf("first init from linked worktree used the wrong identity: %+v", got)
 	}
 	shared, err := os.ReadFile(filepath.Join(linkedPath, ".awl", "project.yaml"))
-	if err != nil || !bytes.Contains(shared, []byte("  slug: original-repo\n")) {
-		t.Fatalf("linked project configuration has wrong slug: %v %q", err, shared)
+	if err == nil || !os.IsNotExist(err) {
+		t.Fatalf("linked init must not create a source declaration: %v %q", err, shared)
+	}
+	if _, err := os.Stat(filepath.Join(c.Source, ".git", "awl", "local.yaml")); err != nil {
+		t.Fatalf("linked init must share the canonical binding: %v", err)
 	}
 }
 

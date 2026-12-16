@@ -169,22 +169,23 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 	defer unlock()
 	sharedPath := filepath.Join(root, ".awl", "project.yaml")
 	localPath := filepath.Join(commonDir, "local.yaml")
-	for _, path := range []string{sharedPath, localPath} {
-		st, err := os.Lstat(path)
-		if os.IsNotExist(err) {
-			return project{}, false, fail("PROJECT_NOT_INITIALIZED", "run awl init before remote add")
-		}
-		if err != nil {
-			return project{}, false, err
-		}
-		if !st.Mode().IsRegular() {
-			return project{}, false, fail("UNSAFE_PATH", "configuration must be an ordinary file")
-		}
+	st, e := os.Lstat(localPath)
+	if os.IsNotExist(e) {
+		return project{}, false, fail("PROJECT_NOT_INITIALIZED", "run awl init before remote add")
+	}
+	if e != nil {
+		return project{}, false, e
+	}
+	if !st.Mode().IsRegular() {
+		return project{}, false, fail("UNSAFE_PATH", "configuration must be an ordinary file")
 	}
 	if e = validateOptionalLocalLink(root, common); e != nil {
 		return project{}, false, e
 	}
-	sharedSlug, sharedRemote, sharedBranch, e := parseSharedTarget(sharedPath)
+	// The canonical binding is authoritative. A legacy source declaration is
+	// repaired only when it exists and still lacks a remote; it is never
+	// created by this command.
+	legacy, legacyPresent, e := readLegacyProject(sharedPath)
 	if e != nil {
 		return project{}, false, e
 	}
@@ -192,48 +193,49 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 	if e != nil {
 		return project{}, false, e
 	}
-	if explicit != "" && explicit != sharedSlug || bind.Slug != sharedSlug {
-		return project{}, false, fail("PROJECT_CONFLICT", "remote add requires the initialized source project binding")
+	if explicit != "" && explicit != bind.Slug || legacyPresent && legacy.Slug != bind.Slug {
+		return project{}, false, fail("PROJECT_CONFLICT", "remote add requires the initialized canonical project binding")
 	}
 	branch := requestedBranch
 	if branch == "" {
 		switch {
-		case sharedRemote != "":
-			branch = sharedBranch
 		case bind.Remote != "":
 			branch = bind.RemoteBranch
+		case legacyPresent && legacy.Remote != "":
+			branch = legacy.RemoteBranch
 		default:
 			branch = defaultRemoteBranch
 		}
 	}
 	for _, target := range []struct{ url, branch string }{
-		{sharedRemote, sharedBranch}, {bind.Remote, bind.RemoteBranch},
+		{bind.Remote, bind.RemoteBranch}, {legacy.Remote, legacy.RemoteBranch},
 	} {
 		if target.url != "" && (target.url != remote || target.branch != branch) {
 			return project{}, false, fail("REMOTE_ALREADY_CONFIGURED", "changing remote URL or branch requires an explicit migration")
 		}
 	}
-	st, e := os.Lstat(bind.LocalRepo)
+	st, e = os.Lstat(bind.LocalRepo)
 	if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return project{}, false, fail("MANAGED_REPO_MISSING", "configured managed repository unavailable")
 	}
 	// Configuring a remote does not create a Git commit and therefore must not
 	// depend on author identity being configured in the source worktree.
-	p := project{Root: root, Common: common, Slug: sharedSlug, Remote: remote, RemoteBranch: branch, GitDir: bind.LocalRepo}
+	p := project{Root: root, Common: common, Slug: bind.Slug, Remote: remote, RemoteBranch: branch, GitDir: bind.LocalRepo}
 	if _, e = headCommit(p); e != nil {
 		return project{}, false, e
 	}
-	if sharedRemote == remote && sharedBranch == branch && bind.Remote == remote && bind.RemoteBranch == branch {
+	if bind.Remote == remote && bind.RemoteBranch == branch && (!legacyPresent || legacy.Remote == remote && legacy.RemoteBranch == branch) {
 		return p, false, nil
 	}
 	// A retry also repairs the only supported interrupted states: one config
 	// already contains this exact remote and the other is still unconfigured.
-	for _, item := range []struct {
+	targets := []struct {
 		path, section, existing string
-	}{
-		{sharedPath, "storage", sharedRemote},
-		{localPath, "binding", bind.Remote},
-	} {
+	}{{localPath, "binding", bind.Remote}}
+	if legacyPresent {
+		targets = append(targets, struct{ path, section, existing string }{sharedPath, "storage", legacy.Remote})
+	}
+	for _, item := range targets {
 		if item.existing != "" {
 			continue
 		}

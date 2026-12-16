@@ -1,0 +1,86 @@
+package awl
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// A legacy source declaration is optional: it is validated when present, never
+// required, never created and never migrated automatically.
+func TestCLIContractLegacyDeclarationIsOptionalAndValidated(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	c.mustCall(t, []byte("present"), "create", "Docs/one.md", "--json")
+
+	path := c.writeLegacyDeclaration(t)
+	if got := c.read(t, "Docs/one.md"); string(got) != "present" {
+		t.Fatalf("coherent legacy declaration rejected: %q", got)
+	}
+
+	if err := os.WriteFile(path, []byte("schema: 1\nproject:\n  slug: demo\nstorage:\n  remote: git@example.invalid:other.git\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rc, out, _ := c.call(nil, "read", "Docs/one.md", "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("PROJECT_CONFLICT")) {
+		t.Fatalf("incompatible legacy declaration accepted: %d %s", rc, out)
+	}
+
+	if err := os.WriteFile(path, []byte("schema: 1\nproject:\n  slug: Demo!\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rc, out, _ = c.call(nil, "read", "Docs/one.md", "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("INVALID_CONFIG")) {
+		t.Fatalf("malformed legacy declaration accepted: %d %s", rc, out)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.read(t, "Docs/one.md"); string(got) != "present" {
+		t.Fatalf("resolution must not require a legacy declaration: %q", got)
+	}
+}
+
+func TestCLIContractLegacyDeclarationConflictIsBranchIndependent(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	c.mustCall(t, []byte("shared"), "create", "Docs/one.md", "--json")
+	c.git(t, "commit", "-q", "--allow-empty", "-m", "fixture work")
+	linked := filepath.Join(filepath.Dir(c.Source), "linked")
+	c.git(t, "worktree", "add", "-q", "-b", "legacy-conflict", linked)
+
+	// An incompatible declaration checked out only in the linked worktree must
+	// fail there while the main worktree keeps resolving.
+	conflict := filepath.Join(linked, ".awl")
+	if err := os.MkdirAll(conflict, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conflict, "project.yaml"), []byte("schema: 1\nproject:\n  slug: other\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := c
+	other.Source = linked
+	rc, out, _ := other.call(nil, "read", "Docs/one.md", "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("PROJECT_CONFLICT")) {
+		t.Fatalf("conflicting branch declaration accepted: %d %s", rc, out)
+	}
+	if got := c.read(t, "Docs/one.md"); string(got) != "shared" {
+		t.Fatalf("main worktree resolution was affected: %q", got)
+	}
+}
+
+func TestCLIContractLegacyDeclarationWithoutBindingIsNotInitialized(t *testing.T) {
+	c := fixture(t)
+	c.writeLegacyDeclarationBody(t, "schema: 1\nproject:\n  slug: demo\n")
+	rc, out, _ := c.call(nil, "read", "Docs/one.md", "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("PROJECT_NOT_INITIALIZED")) {
+		t.Fatalf("declaration alone must not resolve a project: %d %s", rc, out)
+	}
+	init := c.mustCall(t, nil, "init", "--json")
+	if init.Project != "demo" {
+		t.Fatalf("init must adopt the declared slug: %+v", init)
+	}
+	c.mustCall(t, []byte("created"), "create", "Docs/one.md", "--json")
+}

@@ -7,7 +7,7 @@ func (c *cli) commandInit(fs *flag.FlagSet, args []string) int {
 	remote := fs.String("remote", "", "authoritative worklog Git remote for new configuration")
 	remoteBranch := fs.String("remote-branch", "", "optional remote branch name (default: awl)")
 	repoDir := fs.String("repo-dir", "", "absolute path for a new managed bare Git repository")
-	noUpdateGitignore := fs.Bool("no-update-gitignore", false, "do not update source .gitignore during initialization")
+	noUpdateGitignore := fs.Bool("no-update-gitignore", false, "deprecated: awl never modifies source .gitignore")
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable response")
 	if e := fs.Parse(args); e != nil || fs.NArg() != 0 {
 		return c.emitError(fail("USAGE", "init accepts optional --slug, --remote, --remote-branch, --repo-dir, --no-update-gitignore, --json"))
@@ -32,7 +32,10 @@ func (c *cli) commandInit(fs *flag.FlagSet, args []string) int {
 	if remoteBranchProvided && *remoteBranch == "" {
 		return c.emitError(fail("INVALID_REMOTE_BRANCH", "--remote-branch must be a nonempty Git branch"))
 	}
-	p, e := initializeWithBranchAndIgnore(*slug, *remote, *remoteBranch, *repoDir, c.explicit, !*noUpdateGitignore)
+	// --no-update-gitignore remains accepted for script compatibility. AWL no
+	// longer edits source ignore rules, so the flag has no effect.
+	_ = *noUpdateGitignore
+	p, e := initializeWithBranch(*slug, *remote, *remoteBranch, *repoDir, c.explicit)
 	if e != nil {
 		return c.emitError(e)
 	}

@@ -7,8 +7,9 @@ This reference describes the currently available `awl` commands. Check `awl --he
 - Run from an existing **source Git repository or linked worktree**; it supplies the project context. The Markdown documents live in a separate managed **bare Git repository**, not in the source Git working tree.
 - For an initialized project, inspect with `awl ls --json`. If initialization is missing, stop and request authorization; do not auto-initialize, repair or rebind it. Missing managed storage in an already initialized project is a different condition; see [Missing managed storage](#missing-managed-storage).
 - `awl init` is an **explicit bootstrap**, only when authorized. An omitted `--slug` infers a slug from the source repository identity. Optional `--repo-dir` selects an exact **new, absent absolute directory** for a local managed repository; its existing parent must be safe and must already exist. It must not point inside the source worktree or Git common dir.
-- The source project configuration uses `.awl/project.yaml`; a canonical local binding is maintained under the source repository's Git common dir. Do not edit either file by hand.
-- `init` ensures `.awl/local.yaml` is Git-ignored **by default**: it adds only that rule to the source root `.gitignore` when Git does not already exclude the path. Use `--no-update-gitignore` to disable this edit; an existing unignored personal symlink still fails validation. Initialization never ignores `.awl/project.yaml`, creates an optional symlink, stages or commits files, or rewrites existing ignore rules. Existing `.gitignore` contents and line endings are preserved; symlinks/nonregular `.gitignore` targets are refused. A previously tracked `.awl/local.yaml` must be untracked explicitly. This source-file edit is not transactional with project initialization.
+- The project configuration is the canonical binding under the source repository's Git common dir (`<git-common-dir>/awl/local.yaml`). It is shared by every linked worktree and is the sole operational source of project identity. AWL writes nothing to the source working tree. Do not edit the binding by hand.
+- A legacy `.awl/project.yaml` may still exist. It is optional and deprecated: when present it must agree with the canonical binding or AWL fails with `PROJECT_CONFLICT`; when absent, nothing is missing. AWL never creates or migrates it automatically.
+- `init` never edits the source `.gitignore` and never creates files in the source working tree. `--no-update-gitignore` is accepted only for backward compatibility and has no effect. Initialization does not create `.awl/`, does not create an optional `.awl/local.yaml` symlink, and does not stage or commit source files. A user-created `.awl/local.yaml` symlink is accepted only when it targets the canonical binding and is not tracked by source Git; it does not need an ignore rule.
 - Mutations need Git author name/email (available via Git configuration). Reads and remote configuration do not require author identity.
 - The managed Git store always uses local `refs/heads/awl`. A project's remote target is its configured URL plus remote branch (default: `awl`). Different projects may share a remote repository using distinct branches, with no cross-branch Git history merge or per-project access isolation.
 
@@ -18,7 +19,7 @@ Examples, from an authorized source Git worktree:
 awl ls --json
 # Only for authorized first-time initialization:
 awl init --slug demo --repo-dir /absolute/new-store/demo.git --json
-# Explicitly disable the default source .gitignore update:
+# Deprecated no-op flag, kept for older scripts:
 awl init --no-update-gitignore --json
 # Configures a URL only; performs no fetch/push/network sync:
 awl remote add https://example.invalid/managed.git --json

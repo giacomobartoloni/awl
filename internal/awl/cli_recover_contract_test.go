@@ -52,9 +52,7 @@ func TestCLIContractRecoverRemoteHistory(t *testing.T) {
 			c.mustCall(t, []byte("# Two\n"), "create", "Notes/two.md", "--request-id", "recover-two", "--json")
 			published := syncTestStatus(t, c, "published")
 			c.mustCall(t, []byte("# Local only\n"), "create", "Notes/local.md", "--json")
-			c.git(t, "add", ".awl/project.yaml", ".gitignore")
-			c.git(t, "commit", "-m", "configure awl")
-			shared := filepath.Join(c.Source, ".awl", "project.yaml")
+			shared := c.writeLegacyDeclaration(t)
 			binding := filepath.Join(c.Source, ".git", "awl", "local.yaml")
 			sharedBefore, err := os.ReadFile(shared)
 			if err != nil {
@@ -365,7 +363,7 @@ func TestCLIContractRecoverUnavailableOrConflictingBinding(t *testing.T) {
 	if err := os.Rename(url+".offline", url); err != nil {
 		t.Fatal(err)
 	}
-	shared := filepath.Join(c.Source, ".awl", "project.yaml")
+	shared := c.writeLegacyDeclaration(t)
 	original, err := os.ReadFile(shared)
 	if err != nil {
 		t.Fatal(err)

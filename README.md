@@ -134,7 +134,7 @@ awl doctor
 awl init
 ```
 
-`init` infers the project slug; use `awl init --slug my-project` to set it explicitly. It creates a separate managed Git store and project configuration. It may add a rule for `.awl/local.yaml` to the source `.gitignore`; use `--no-update-gitignore` to opt out. It does not stage or commit source files. Initialize only when you intend to change project configuration.
+`init` infers the project slug; use `awl init --slug my-project` to set it explicitly. It creates a separate managed Git store and records the canonical binding under the source repository's Git common directory. It writes nothing to the source working tree and never edits `.gitignore`; `--no-update-gitignore` is accepted only as a deprecated no-op. It does not stage or commit source files. Initialize only when you intend to change project configuration.
 
 ### 2. Record an activity
 
@@ -206,7 +206,7 @@ See the [command reference](skills/awl-cli/references/commands.md) for remote se
 
 ```text
 Source Git repository / linked worktrees
-         |  project context (.awl/project.yaml)
+         |  project binding (.git/awl/local.yaml)
          v
        awl CLI
          |  explicit document operations
@@ -221,7 +221,7 @@ Optional shared Git repository / project branch
 
 The source repository supplies context; its working tree is not the worklog store. `awl` uses a separate managed bare Git repository, normally under the user’s application-data directory. `awl init --repo-dir ABSOLUTE_PATH` can select an exact new, absent storage directory. Direct filesystem mutation of the managed store is not a supported editing interface.
 
-The shared `.awl/project.yaml` remains versionable; the personal binding is stored in the source Git common directory. Linked worktrees resolve the same local store. An optional `.awl/local.yaml` symlink is not created automatically.
+The binding is stored in the source Git common directory, outside the source working tree, so every linked worktree resolves the same local store regardless of branch. An optional `.awl/local.yaml` symlink is not created automatically. A legacy `.awl/project.yaml` is still read and validated when present, but it is optional, deprecated, and never created or migrated automatically.
 
 No Obsidian, Google Drive, daemon, or agent-specific SDK is required. Plain Markdown is the document format, not a promise that an arbitrary existing vault can be adopted in place. Back up the managed worklog separately from the source repository.
 
