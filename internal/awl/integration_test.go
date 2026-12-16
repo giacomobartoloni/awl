@@ -479,7 +479,7 @@ func TestRemoteAddRepairsPartialConfigAndPreservesComments(t *testing.T) {
 			if _, err := parseLocal(local); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := parseShared(shared); err != nil {
+			if _, _, _, err := parseSharedTarget(shared); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -515,6 +515,43 @@ func TestConcurrentIdenticalRemoteAdd(t *testing.T) {
 	}
 	if statuses["remote_added"] != 1 || statuses["remote_unchanged"] != 1 {
 		t.Fatalf("race outcomes: %+v", statuses)
+	}
+}
+
+// A racing init must never leave a second managed store or surface a raw
+// filesystem error: the loser either reuses the winner's binding or fails with
+// a domain conflict.
+func TestConcurrentIdenticalInitCreatesOneStore(t *testing.T) {
+	c := fixture(t)
+	type outcome struct {
+		code   int
+		output []byte
+		stderr string
+	}
+	resultCh := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			code, out, err := c.call(nil, "init", "--slug", "demo", "--json")
+			resultCh <- outcome{code, out, err}
+		}()
+	}
+	succeeded := 0
+	for range 2 {
+		r := <-resultCh
+		switch {
+		case r.code == 0:
+			succeeded++
+		case bytes.Contains(r.output, []byte("PROJECT_CONFLICT")):
+		default:
+			t.Fatalf("racing init failed unexpectedly: %d %s %s", r.code, r.output, r.stderr)
+		}
+	}
+	if succeeded == 0 {
+		t.Fatal("no racing init succeeded")
+	}
+	entries, err := os.ReadDir(filepath.Join(c.Data, "awl", "repos"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("racing init left %d managed stores: %v", len(entries), err)
 	}
 }
 

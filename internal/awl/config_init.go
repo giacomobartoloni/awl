@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 )
 
-// initializeWithBranch leaves legacy projects on the "awl" remote branch.
+// initializeWithBranch creates a canonical binding, or reuses the identity of
+// an initialized project. A present legacy declaration is validated but never
+// written, and no file is created in the source working tree.
 func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit string) (project, error) {
 	branchProvided := requestedBranch != ""
 	if branchProvided {
@@ -43,9 +45,6 @@ func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit strin
 	case legacyPresent:
 		existing, initialized = legacy, true
 	}
-	if branchProvided && remote == "" && !initialized {
-		return project{}, fail("REMOTE_REQUIRED", "--remote-branch requires a remote URL")
-	}
 	if initialized {
 		if slug != "" && slug != existing.Slug {
 			return project{}, fail("PROJECT_CONFLICT", "init slug differs from existing configuration")
@@ -68,7 +67,7 @@ func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit strin
 	remoteBranch := requestedBranch
 	if initialized {
 		if remote != "" && remote != existing.Remote {
-			return project{}, fail("REMOTE_CHANGE_REQUIRES_COMMAND", "use awl remote add to configure an unconfigured remote; replacing an existing remote is unsupported")
+			return project{}, fail("REMOTE_CHANGE_REQUIRES_COMMAND", "run awl init without --remote, then awl remote add")
 		}
 		if remote == "" {
 			remote = existing.Remote
@@ -123,6 +122,16 @@ func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit strin
 			return project{}, e
 		}
 		return p, nil
+	}
+	// The binding was read before the lock: another command may have created it
+	// meanwhile. Re-check before creating a store, so a lost race fails closed
+	// instead of leaving a second managed repository behind.
+	_, freshErr := parseLocal(localPath)
+	if freshErr == nil {
+		return project{}, fail("PROJECT_CONFLICT", "project was initialized concurrently; re-run awl init")
+	}
+	if !os.IsNotExist(freshErr) {
+		return project{}, freshErr
 	}
 	user, email, e := identity(root)
 	if e != nil {

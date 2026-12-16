@@ -84,3 +84,32 @@ func TestCLIContractLegacyDeclarationWithoutBindingIsNotInitialized(t *testing.T
 	}
 	c.mustCall(t, []byte("created"), "create", "Docs/one.md", "--json")
 }
+
+// A checkout that still carries a slug-only declaration is configured in two
+// explicit steps: init creates the binding and leaves the declaration alone,
+// then remote add fills both files. Init must not absorb a remote on its own,
+// because that would immediately contradict the untouched declaration.
+func TestCLIContractLegacyOnlyProjectConfiguresRemoteInTwoSteps(t *testing.T) {
+	c := fixture(t)
+	decl := c.writeLegacyDeclarationBody(t, "schema: 1\nproject:\n  slug: demo\n")
+	url := "git@example.invalid:demo.git"
+
+	rc, out, _ := c.call(nil, "init", "--remote", url, "--json")
+	if rc == 0 || !bytes.Contains(out, []byte("REMOTE_CHANGE_REQUIRES_COMMAND")) {
+		t.Fatalf("legacy-only init accepted a remote: %d %s", rc, out)
+	}
+	if _, err := os.Lstat(filepath.Join(c.Source, ".git", "awl", "local.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("failed init created a binding: %v", err)
+	}
+
+	c.mustCall(t, nil, "init", "--json")
+	c.mustCall(t, []byte("present"), "create", "Docs/one.md", "--json")
+	c.mustCall(t, nil, "remote", "add", url, "--json")
+	if got := c.read(t, "Docs/one.md"); string(got) != "present" {
+		t.Fatalf("configured legacy project did not resolve: %q", got)
+	}
+	body, err := os.ReadFile(decl)
+	if err != nil || !bytes.Contains(body, []byte("remote: "+url)) {
+		t.Fatalf("remote add did not repair the empty legacy remote: %q %v", body, err)
+	}
+}

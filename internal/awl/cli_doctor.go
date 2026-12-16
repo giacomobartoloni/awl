@@ -288,7 +288,7 @@ func doctorConfigPresent(path string) (bool, error) {
 }
 
 func (r *doctorReport) inspectIgnore(p project) bool {
-	tracked, err := gitSource(p.Root, "ls-files", "--cached", "--", localConfigIgnoreRule)
+	tracked, err := gitSource(p.Root, "ls-files", "--cached", "--", localConfigLinkPath)
 	if err != nil {
 		r.add("configuration.gitignore", "fail", "GITIGNORE_CHECK_FAILED", "Cannot check local configuration tracking.", "Inspect the source Git index.")
 		return false
@@ -303,7 +303,7 @@ func (r *doctorReport) inspectIgnore(p project) bool {
 		r.add("configuration.gitignore", "pass", "", "Source working tree contains no AWL configuration file.", "")
 		return true
 	}
-	_, err = gitSource(p.Root, "check-ignore", "-q", "--", localConfigIgnoreRule)
+	_, err = gitSource(p.Root, "check-ignore", "-q", "--", localConfigLinkPath)
 	switch {
 	case err == nil:
 		r.add("configuration.gitignore", "pass", "", "Personal configuration entry point is Git-ignored.", "")

@@ -48,9 +48,9 @@ func repositorySlug(root, common string) (string, error) {
 
 const defaultRemoteBranch = "awl"
 
-// localConfigIgnoreRule names the only optional AWL path a user may expose in a
+// localConfigLinkPath is the only optional AWL path a user may expose in a
 // source worktree. AWL never creates it and never edits ignore rules for it.
-const localConfigIgnoreRule = ".awl/local.yaml"
+const localConfigLinkPath = ".awl/local.yaml"
 
 type binding struct {
 	Slug         string
@@ -93,7 +93,18 @@ func noSymlinkDir(path string) error {
 	if !os.IsNotExist(e) {
 		return e
 	}
-	return os.Mkdir(path, 0700)
+	// A concurrent command may create the same directory first. The loser must
+	// inspect what won instead of reporting a raw filesystem error.
+	if e = os.Mkdir(path, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	if st, e = os.Lstat(path); e != nil {
+		return e
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return fail("UNSAFE_PATH", "path is not a real directory: "+path)
+	}
+	return nil
 }
 func atomicNewFile(path string, content []byte) error {
 	// Write and sync a private file first, then publish it without replacing a

@@ -61,11 +61,6 @@ func configRead(file string, allowed map[string]bool) (map[string]string, error)
 	}
 	return m, nil
 }
-func parseShared(path string) (string, string, error) {
-	slug, remote, _, e := parseSharedTarget(path)
-	return slug, remote, e
-}
-
 func parseSharedTarget(path string) (string, string, string, error) {
 	m, e := configRead(path, map[string]bool{
 		"project": true, "storage": true, "schema": true,
