@@ -46,7 +46,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: false
+          cache-dependency-path: go.sum
+      - name: Build CLI once for all stress steps
+        run: |
+          go build -o "$RUNNER_TEMP/awl" ./cmd/awl
+          echo "AWL_TEST_CLI_BINARY=$RUNNER_TEMP/awl" >> "$GITHUB_ENV"
       - name: CLI user-contract tests
         run: go test -race -count=2 -timeout=30m -run TestCLIContract ./internal/awl
       - name: Repeat deterministic same-target conflict test

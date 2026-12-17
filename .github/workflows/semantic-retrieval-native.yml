@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: semantic-retrieval-native-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   native-cli:
     name: Semantic CLI (${{ matrix.platform }})
@@ -61,7 +65,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: false
+          cache-dependency-path: go.sum
       - name: Resolve pinned Go modules
         run: go mod download
       - name: Provision pinned public Granite snapshot
