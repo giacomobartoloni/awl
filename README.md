@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/giacomobartoloni/awl)](https://github.com/giacomobartoloni/awl/releases/latest)
 [![Homebrew](https://img.shields.io/badge/Homebrew-tap-FBB040?logo=homebrew&logoColor=black)](https://github.com/giacomobartoloni/homebrew-tap)
 [![Go checks](https://github.com/giacomobartoloni/awl/actions/workflows/go.yml/badge.svg)](https://github.com/giacomobartoloni/awl/actions/workflows/go.yml)
-![Experimental](https://img.shields.io/badge/status-experimental-ffb347)
+![Active](https://img.shields.io/badge/status-active-brightgreen)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 [Install](#installation) · [Quick start](#quick-start) · [Agent skill](#use-with-coding-agents) · [Commands](#command-reference) · [Status](#project-status)
@@ -36,7 +36,7 @@ Coding agents work across sessions, projects, and handoffs. Their findings, deci
 Worklog entries can contain proposals, historical decisions, or unverified findings. Check relevant evidence against current code, tests, and accepted decisions before acting. AWL does not automatically capture conversations or determine which claims are authoritative. Markdown conventions are up to the team.
 
 > [!IMPORTANT]
-> `awl` is experimental. Evaluate it with disposable projects and noncritical documents, keep independent backups, and do not assume production-grade durability or automatic conflict resolution.
+> Keep independent backups of the managed worklog. Git synchronization is fast-forward only and does not resolve divergent histories automatically.
 
 ## Installation
 
@@ -260,7 +260,7 @@ For exact flags, payload formats, exit codes, audit behavior, and safety rules, 
 
 ## Project status
 
-`awl` is an early-stage, experimental CLI with published releases. The interface and persistence guarantees may change.
+`awl` is an actively maintained CLI with published releases. Review release notes when upgrading. Individual retrieval features remain experimental as noted below.
 
 | Available today | Not implemented / not certified |
 | --- | --- |
