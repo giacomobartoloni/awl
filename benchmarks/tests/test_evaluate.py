@@ -1,6 +1,6 @@
 import unittest
 
-from evaluate import document_metrics, evaluate_response, gold_spans
+from evaluate import document_metrics, evaluate_response, evidence_group_metrics, gold_spans
 
 
 class EvidenceTests(unittest.TestCase):
@@ -38,6 +38,61 @@ class EvidenceTests(unittest.TestCase):
         self.assertAlmostEqual(result["aggregate"]["R@5"], 0.5)
         self.assertAlmostEqual(result["aggregate"]["RR@5"], 0.25)
         self.assertAlmostEqual(result["aggregate"]["P@5"], 0.1)
+
+
+class EvidenceGroupTests(unittest.TestCase):
+    def test_groups_require_all_facts_but_accept_any_complete_alternative(self):
+        groups = [
+            [
+                [("activity.md", 0, 5), ("activity.md", 10, 15)],
+                [("spec.md", 0, 6)],
+            ],
+            [[("plan.md", 0, 4)]],
+        ]
+        result = evidence_group_metrics(
+            groups,
+            [("activity.md", 0, 8), ("activity.md", 10, 15), ("plan.md", 0, 4)],
+        )
+        self.assertEqual(result["required_groups"], 2)
+        self.assertEqual(result["covered_groups"], 2)
+        self.assertEqual(result["group_coverage"], 1)
+        self.assertTrue(result["all_required_groups_covered"])
+        self.assertEqual(result["group_results"], [True, True])
+
+    def test_partial_multi_span_alternative_does_not_count(self):
+        groups = [[
+            [("activity.md", 0, 5), ("activity.md", 10, 15)],
+            [("spec.md", 0, 6)],
+        ]]
+        result = evidence_group_metrics(groups, [("activity.md", 0, 5), ("spec.md", 0, 4)])
+        self.assertEqual(result["covered_groups"], 0)
+        self.assertEqual(result["group_coverage"], 0)
+        self.assertFalse(result["all_required_groups_covered"])
+
+    def test_fractional_required_group_coverage_is_separate_from_complete_success(self):
+        groups = [[[("activity.md", 0, 5)]], [[("plan.md", 0, 4)]]]
+        result = evidence_group_metrics(groups, [("activity.md", 0, 5)])
+        self.assertEqual(result["covered_groups"], 1)
+        self.assertEqual(result["group_coverage"], 0.5)
+        self.assertFalse(result["all_required_groups_covered"])
+
+    def test_duplicate_returned_spans_do_not_inflate_group_coverage(self):
+        gold = [[[("spec.md", 2, 8)]]]
+        result = evidence_group_metrics(gold, [("spec.md", 2, 8), ("spec.md", 2, 8)])
+        self.assertEqual(result["covered_groups"], 1)
+        self.assertEqual(result["group_coverage"], 1)
+        self.assertEqual(result["group_results"], [True])
+
+    def test_no_gold_and_malformed_evidence_are_explicit(self):
+        self.assertIsNone(evidence_group_metrics([], [])["group_coverage"])
+        with self.assertRaisesRegex(ValueError, "at least one alternative"):
+            evidence_group_metrics([[]], [])
+        with self.assertRaisesRegex(ValueError, "at least one span"):
+            evidence_group_metrics([[[]]], [])
+        with self.assertRaisesRegex(ValueError, "invalid source span"):
+            evidence_group_metrics([[[("spec.md", True, 8)]]], [])
+        with self.assertRaisesRegex(ValueError, "invalid source span"):
+            evidence_group_metrics([], [("spec.md", 8, 8)])
 
 
 if __name__ == "__main__":
