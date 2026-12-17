@@ -1,6 +1,7 @@
 package awl
 
 import (
+	"context"
 	"flag"
 	"fmt"
 )
@@ -8,23 +9,30 @@ import (
 func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable response")
 	var queries []string
-	fs.Func("query", "search term (repeatable; token phrase with --fts5)", func(value string) error {
+	fs.Func("query", "literal query (repeatable; max 16, 256 UTF-8 bytes each; --fts5 uses ordered token phrases)", func(value string) error {
 		if len(queries) >= maxSearchQueries {
-			return fail("USAGE", "too many search terms")
+			return fail("USAGE", "too many search query values")
 		}
 		queries = append(queries, value)
 		return nil
 	})
 	directory := fs.String("directory", "", "project-relative directory")
 	limit := fs.Int("limit", 20, "maximum returned matches")
+	semantic := fs.Bool("semantic", false, "use the explicitly provisioned Granite semantic index with one query")
+	hybrid := fs.Bool("hybrid", false, "combine lexical and semantic rankings with one query")
+	modelDir := fs.String("model-dir", "", "path to the explicitly provisioned pinned Granite model")
 	sections := fs.Bool("sections", false, "return heading-aware source passages")
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
 	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")
 	related := fs.Bool("related", false, "include explicit one-hop related documents")
-	fts := fs.Bool("fts5", false, "search token phrases using SQLite FTS5")
+	fts := fs.Bool("fts5", false, "search ordered token phrases using SQLite FTS5; repeated queries are ORed")
 	contextBytes := fs.Int("context-bytes", 0, "compose evidence within a UTF-8 byte budget")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *fts && (*sections || *ranked || *fullText) || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --fts5, --related, --context-bytes 256-65536 and --json"))
+		return c.emitError(fail("USAGE", "search requires 1-16 --query values of at most 256 UTF-8 bytes each; semantic and hybrid require exactly one query and --model-dir; --limit is 1-100; --context-bytes is 256-65536"))
+	}
+	semanticMode := *semantic || *hybrid
+	if *semantic && *hybrid || semanticMode && (len(queries) != 1 || *modelDir == "" || *fts || *sections || *ranked || *fullText) || *semantic && *related || !semanticMode && *modelDir != "" {
+		return c.emitError(fail("USAGE", "semantic and hybrid search require one --query and --model-dir; --related is supported with --hybrid"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -39,7 +47,34 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		return c.emitError(err)
 	}
 	var response searchResponse
-	if *fts {
+	if semanticMode {
+		ctx, cancel := semanticOperationContext(localGitTimeout)
+		defer cancel()
+		profile := pinnedGraniteProfile()
+		query := func(ctx context.Context) ([]float32, error) {
+			model, err := openGraniteSemanticModel(ctx, *modelDir)
+			if err != nil {
+				return nil, err
+			}
+			defer func() {
+				if err := model.close(); err != nil {
+					fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
+				}
+			}()
+			embeddings, err := model.embed(ctx, queries)
+			if err != nil {
+				return nil, searchScanError(ctx, err)
+			}
+			return embeddings[0], nil
+		}
+		if *hybrid {
+			response, err = hybridSearch(ctx, p, prefix, queries, terms, profile, query, *limit, *related)
+		} else {
+			var semanticResponse semanticSearchResponse
+			semanticResponse, err = searchSemantic(ctx, p, prefix, profile, query, *limit)
+			response = semanticResponse.searchResponse()
+		}
+	} else if *fts {
 		response, err = persistentFTSSearch(p, prefix, queries, terms, *limit, *related)
 	} else if *ranked || *fullText || *related || *contextBytes > 0 {
 		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
@@ -80,6 +115,11 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		}
 	}
 	for _, hit := range response.Matches {
+		if hit.SemanticDistance != nil {
+			if _, err := fmt.Fprintf(c.stdout, "semantic_distance: %.9g\n", *hit.SemanticDistance); err != nil {
+				return 4
+			}
+		}
 		if hit.BM25 != nil {
 			if _, err := fmt.Fprintf(c.stdout, "bm25: %.9g anchor=%s\n", *hit.BM25, hit.FTSAnchor); err != nil {
 				return 4

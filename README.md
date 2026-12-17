@@ -256,10 +256,9 @@ For exact flags, payload formats, exit codes, audit behavior, and safety rules, 
 | Available today | Not implemented / not certified |
 | --- | --- |
 | Local Git-backed Markdown operations, literal search and audit history | Automatic session capture and background sync |
-| Guarded YAML metadata edits and request replay | Persistent indexing, semantic/hybrid retrieval |
-| Explicit fast-forward-only Git sync | Merge/reconciliation of divergent histories |
-| Local diagnostics and reusable agent skill | Production-grade durability and full cross-platform operation coverage |
-| GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
+| Guarded YAML metadata edits and request replay | Merge/reconciliation of divergent histories |
+| Experimental SQLite FTS5 indexing and opt-in local semantic/hybrid retrieval | Production-grade durability and full cross-platform operation coverage |
+| Explicit fast-forward-only Git sync, local diagnostics, reusable agent skill, GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
 
 See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for published versions and changes. Crash recovery, concurrency edge cases, and platform hardening remain open areas of work.
 
@@ -303,4 +302,8 @@ awl search --query "fast-forward" --fts5 --json
 awl search --query divergence --fts5 --related --context-bytes 8000 --json
 ```
 
-FTS5 performs token/phrase search and native BM25 ranking over Goldmark sections. Ordinary literal search is unchanged; missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md), [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md) and command reference for limits and recovery.
+Ordinary literal search matches case-insensitive substrings and does not require a model. Each FTS5 `--query` value is treated as one ordered token phrase after SQLite's tokenizer; repeated values are ORed. A phrase is not a bag of words or FTS query syntax. Queries accept 1–16 values, each at most 256 UTF-8 bytes; `--limit` is 1–100. Missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md) and [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md).
+
+### Experimental semantic and hybrid retrieval
+
+Semantic retrieval uses the pinned local Granite model described below. Provision that exact snapshot yourself, then explicitly run `awl index --refresh --semantic --model-dir /path/to/snapshot`. Query with `awl search --semantic --query TEXT --model-dir /path/to/snapshot` or `--hybrid`; these modes require exactly one query of at most 256 UTF-8 bytes and never download a model, refresh during search, expand the query, truncate input, or fall back to lexical retrieval. Hybrid applies the same FTS phrase behavior described above and fuses its result list with semantic retrieval. See the [semantic retrieval design](docs/design/2026-12-15-semantic-retrieval-integration.md) for provisioning, profile identity, bounds, and supported-platform verification.

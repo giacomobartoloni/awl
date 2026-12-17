@@ -51,7 +51,7 @@ type searchResponse struct {
 // regular expression language. Equivalent terms count only once.
 func compileSearchTerms(queries []string) ([]*regexp.Regexp, error) {
 	if len(queries) == 0 || len(queries) > maxSearchQueries {
-		return nil, fail("USAGE", "search requires 1-16 query terms")
+		return nil, fail("USAGE", "search requires 1-16 query values")
 	}
 	terms := make([]*regexp.Regexp, 0, len(queries))
 	unique := make([]string, 0, len(queries))
@@ -150,8 +150,8 @@ func scanSearchBlobs(ctx context.Context, p project, blobs []documentBlob, visit
 	return searchScanError(ctx, ctx.Err())
 }
 
-// A deadline is a search budget failure even when Git was the operation
-// interrupted. Preserve non-deadline diagnostics from the existing Git runner.
+// A cancelled or expired operation is a bounded search failure even when Git
+// was the operation interrupted. Preserve other diagnostics from the Git runner.
 func searchScanError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return fail("SEARCH_LIMIT", "search deadline exceeded; narrow --directory")

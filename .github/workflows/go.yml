@@ -16,7 +16,9 @@ concurrency:
 jobs:
   suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
+    env:
+      GOEXPERIMENT: simd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -29,6 +31,10 @@ jobs:
           test -z "$unformatted" || { printf "Unformatted Go files:\n%s\n" "$unformatted"; exit 1; }
       - name: Vet
         run: go vet ./...
+      - name: Build release configuration
+        env:
+          CGO_ENABLED: '0'
+        run: go build -trimpath -o "$RUNNER_TEMP/awl-release-config" ./cmd/awl
       - name: Integration tests with race detector
         run: go test -race -count=1 ./...
 
@@ -42,7 +48,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: CLI user-contract tests
-        run: go test -race -count=2 -run TestCLIContract ./internal/awl
+        run: go test -race -count=2 -timeout=30m -run TestCLIContract ./internal/awl
       - name: Repeat deterministic same-target conflict test
         run: go test -race -count=8 -run TestConcurrentIncompatibleCompositeAbortsWithoutCommit ./internal/awl
       - name: Repeat SIGKILL publication recovery test

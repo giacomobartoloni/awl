@@ -31,11 +31,16 @@ func fixture(t *testing.T) testCLI {
 		t.Fatal(err)
 	}
 	repo := filepath.Clean(filepath.Join("..", ".."))
-	bin := filepath.Join(root, "awl")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/awl")
-	build.Dir = repo
-	if out, e := build.CombinedOutput(); e != nil {
-		t.Fatalf("build: %v: %s", e, out)
+	bin := os.Getenv("AWL_TEST_SEMANTIC_CLI_BINARY")
+	if bin == "" {
+		bin = filepath.Join(root, "awl")
+		build := exec.Command("go", "build", "-o", bin, "./cmd/awl")
+		build.Dir = repo
+		if out, e := build.CombinedOutput(); e != nil {
+			t.Fatalf("build: %v: %s", e, out)
+		}
+	} else if absolute, err := filepath.Abs(bin); err == nil {
+		bin = absolute
 	}
 	c := testCLI{Binary: bin, Source: src, Data: filepath.Join(root, "data")}
 	c.git(t, "init", "-q", "-b", "main")

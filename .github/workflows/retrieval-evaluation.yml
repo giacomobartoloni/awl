@@ -31,6 +31,9 @@ jobs:
         working-directory: benchmarks
         run: python -m unittest discover -s tests -v
       - name: Build actual CLI
+        env:
+          CGO_ENABLED: '0'
+          GOEXPERIMENT: simd
         run: go build -o "$RUNNER_TEMP/awl-eval" ./cmd/awl
       - name: Execute synthetic fixture
         working-directory: benchmarks

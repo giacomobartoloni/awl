@@ -8,6 +8,7 @@ builds:
     binary: awl
     env:
       - CGO_ENABLED=0
+      - GOEXPERIMENT=simd
     goos:
       - darwin
       - linux
