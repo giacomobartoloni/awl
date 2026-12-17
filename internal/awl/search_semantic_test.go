@@ -166,7 +166,7 @@ func TestSemanticGitSQLiteSearchAndHybridEvidence(t *testing.T) {
 	if err != nil || status.Status != "current" || status.Passages != 5 {
 		t.Fatalf("semantic checkpoint: %+v err=%v", status, err)
 	}
-	got, err := searchSemantic(context.Background(), p, "Notes", profile, []float32{1, 0}, 10)
+	got, err := searchSemantic(context.Background(), p, "Notes", profile, fixedQuery([]float32{1, 0}), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestSemanticGitSQLiteSearchAndHybridEvidence(t *testing.T) {
 
 	// Each search opens the persistent database anew and rehydrates the same
 	// original Git spans. Semantic tables do not alter FTS output or context.
-	reopened, err := searchSemantic(context.Background(), p, "Notes", profile, []float32{1, 0}, 10)
+	reopened, err := searchSemantic(context.Background(), p, "Notes", profile, fixedQuery([]float32{1, 0}), 10)
 	if err != nil || !reflect.DeepEqual(got, reopened) {
 		t.Fatalf("reopened semantic search differs: err=%v", err)
 	}
@@ -208,7 +208,7 @@ func TestSemanticGitSQLiteSearchAndHybridEvidence(t *testing.T) {
 		t.Fatalf("semantic refresh changed lexical context: before=%+v after=%+v", beforeContext, assembled)
 	}
 
-	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"semantic-alpha"}, terms, profile, []float32{1, 0}, 2, true)
+	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"semantic-alpha"}, terms, profile, fixedQuery([]float32{1, 0}), 2, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestHybridSemanticPassageDoesNotInheritLexicalExcerptProvenance(t *testing.
 	if err != nil || len(lexical.Matches) != 1 {
 		t.Fatalf("lexical fixture: %+v err=%v", lexical, err)
 	}
-	semantic, err := searchSemantic(context.Background(), p, "Notes", profile, []float32{1, 0}, 10)
+	semantic, err := searchSemantic(context.Background(), p, "Notes", profile, fixedQuery([]float32{1, 0}), 10)
 	if err != nil || len(semantic.Matches) != 1 {
 		t.Fatalf("semantic fixture: %+v err=%v", semantic, err)
 	}
@@ -263,7 +263,7 @@ func TestHybridSemanticPassageDoesNotInheritLexicalExcerptProvenance(t *testing.
 		t.Fatalf("fixture source ranges overlap: lexical start=%d semantic range=[%d,%d)", lexicalStart, semanticStart, semanticEnd)
 	}
 
-	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"lexical-needle"}, terms, profile, []float32{1, 0}, 10, false)
+	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"lexical-needle"}, terms, profile, fixedQuery([]float32{1, 0}), 10, false)
 	if err != nil || len(hybrid.Matches) != 1 {
 		t.Fatalf("hybrid search: %+v err=%v", hybrid, err)
 	}
@@ -292,7 +292,7 @@ func TestHybridTruncatedIncludesCandidatesDiscardedAfterFusion(t *testing.T) {
 	if err != nil || lexical.Truncated || len(lexical.Matches) != 1 {
 		t.Fatalf("lexical arm should be complete: %+v err=%v", lexical, err)
 	}
-	semantic, err := searchSemantic(context.Background(), p, "Notes", profile, []float32{1, 0}, 2)
+	semantic, err := searchSemantic(context.Background(), p, "Notes", profile, fixedQuery([]float32{1, 0}), 2)
 	if err != nil || semantic.Truncated || len(semantic.Matches) != 2 {
 		t.Fatalf("semantic arm should be complete: %+v err=%v", semantic, err)
 	}
@@ -300,7 +300,7 @@ func TestHybridTruncatedIncludesCandidatesDiscardedAfterFusion(t *testing.T) {
 		t.Fatalf("semantic arm did not contribute the distinct section: %+v", semantic.Matches)
 	}
 
-	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"lexical-needle"}, terms, profile, []float32{1, 0}, 1, false)
+	hybrid, err := hybridSearch(context.Background(), p, "Notes", []string{"lexical-needle"}, terms, profile, fixedQuery([]float32{1, 0}), 1, false)
 	if err != nil || len(hybrid.Matches) != 1 {
 		t.Fatalf("hybrid search: %+v err=%v", hybrid, err)
 	}
@@ -321,7 +321,7 @@ func TestSemanticPassageSourceOffsetsAndBounds(t *testing.T) {
 	if _, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil {
 		t.Fatal(err)
 	}
-	got, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 1)
+	got, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 1)
 	if err != nil || len(got.Matches) != 1 {
 		t.Fatalf("semantic Unicode query: %+v err=%v", got, err)
 	}
@@ -339,20 +339,58 @@ func TestSemanticPassageSourceOffsetsAndBounds(t *testing.T) {
 		t.Fatalf("rehydrated byte interval is not the original section/passage: %+v", hit)
 	}
 
-	old, err := inspectSemanticIndex(context.Background(), p, profile)
+	longLine := "# Long line\n\n" + strings.Repeat("🧠é", 1410) + " semantic-target α\r\n"
+	commit := headForSemanticTest(t, p)
+	commitSemanticFiles(t, p, commit, map[string]string{"Notes/unicode.md": longLine})
+	_, err = refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, true)
+	if err != nil {
+		t.Fatalf("overlong UTF-8 line could not be indexed: %v", err)
+	}
+	got, err = searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 1)
+	if err != nil || len(got.Matches) != 1 {
+		t.Fatalf("long-line query: %+v err=%v", got, err)
+	}
+	hit = got.Matches[0]
+	if !strings.Contains(hit.Excerpt, "semantic-target α") || !utf8.ValidString(hit.Excerpt) || len(hit.Excerpt) > maxSemanticPassageBytes ||
+		longLine[hit.passageStartByte:hit.passageEndByte] != hit.Excerpt || hit.Line != 3 ||
+		hit.ExcerptStartByte != hit.passageStartByte-strings.LastIndexByte(longLine[:hit.passageStartByte], '\n') {
+		t.Fatalf("long-line excerpt lost exact source evidence: %+v", hit)
+	}
+}
+
+func TestSemanticFragmentsCoverOriginalUTF8(t *testing.T) {
+	body := "first\r\n" + strings.Repeat("🧠é", 1410) + "\r\nlast\n"
+	ranges, err := semanticPassageRanges(context.Background(), body, 0, len(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tooLong := "# Unsupported\n\n" + strings.Repeat("x", maxSemanticPassageBytes+1)
-	commit := headForSemanticTest(t, p)
-	commitSemanticFiles(t, p, commit, map[string]string{"Notes/unicode.md": tooLong})
-	_, err = refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, true)
-	if err == nil || coded(err).Code != "SEARCH_LIMIT" {
-		t.Fatalf("overlong unbroken line was not rejected explicitly: %v", err)
+	end := 0
+	for _, span := range ranges {
+		if span[0] != end || span[1] <= span[0] || span[1]-span[0] > maxSemanticPassageBytes || !utf8.ValidString(body[span[0]:span[1]]) {
+			t.Fatalf("invalid or discontinuous UTF-8 span %v after %d", span, end)
+		}
+		end = span[1]
 	}
-	after, err := inspectSemanticIndex(context.Background(), p, profile)
-	if err != nil || after.Status != "stale" || after.Indexed != old.Indexed {
-		t.Fatalf("unsupported source changed prior checkpoint: old=%+v after=%+v err=%v", old, after, err)
+	if end != len(body) {
+		t.Fatalf("covered %d of %d bytes", end, len(body))
+	}
+	var passages []semanticPassage
+	err = walkSemanticPassages(context.Background(), "a.md", "oid", body, func(p semanticPassage) error {
+		passages = append(passages, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range passages {
+		startLine := strings.Count(body[:p.passageStartByte], "\n") + 1
+		endLine := strings.Count(body[:p.passageEndByte-1], "\n") + 1
+		if p.passageStartLine != startLine || p.passageEndLine != endLine || p.text != body[p.passageStartByte:p.passageEndByte] {
+			t.Fatalf("invalid source evidence: %+v", p)
+		}
+	}
+	if _, err := semanticPassageRanges(context.Background(), "bad\xff", 0, 4); err == nil {
+		t.Fatal("accepted invalid UTF-8")
 	}
 }
 
@@ -361,7 +399,7 @@ func TestSemanticProfileFreshnessAndProvenanceGuards(t *testing.T) {
 	p, _ := semanticProject(t, files)
 	buildLexicalIndex(t, p)
 	profile := syntheticProfile()
-	if _, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err == nil || coded(err).Code != "INDEX_MISSING" {
+	if _, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 10); err == nil || coded(err).Code != "INDEX_MISSING" {
 		t.Fatalf("missing semantic checkpoint accepted: %v", err)
 	}
 	if _, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil {
@@ -372,14 +410,14 @@ func TestSemanticProfileFreshnessAndProvenanceGuards(t *testing.T) {
 	if got, err := inspectSemanticIndex(context.Background(), p, otherProfile); err != nil || got.Status != "profile_mismatch" {
 		t.Fatalf("wrong profile status: %+v err=%v", got, err)
 	}
-	if _, err := searchSemantic(context.Background(), p, "", otherProfile, []float32{1, 0}, 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
+	if _, err := searchSemantic(context.Background(), p, "", otherProfile, fixedQuery([]float32{1, 0}), 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
 		t.Fatalf("wrong query profile accepted: %v", err)
 	}
 
 	head := headForSemanticTest(t, p)
 	changed := map[string]string{"Notes/a.md": "# A\n\nsemantic-beta\n"}
 	commitSemanticFiles(t, p, head, changed)
-	if _, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err == nil || coded(err).Code != "INDEX_STALE" {
+	if _, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 10); err == nil || coded(err).Code != "INDEX_STALE" {
 		t.Fatalf("stale semantic checkpoint accepted: %v", err)
 	}
 	stale, err := inspectSemanticIndex(context.Background(), p, profile)
@@ -393,7 +431,7 @@ func TestSemanticProfileFreshnessAndProvenanceGuards(t *testing.T) {
 	if err != nil || ftsStatus.Status != "stale" {
 		t.Fatalf("semantic refresh unexpectedly changed FTS freshness: %+v err=%v", ftsStatus, err)
 	}
-	current, err := searchSemantic(context.Background(), p, "", profile, []float32{0, 1}, 10)
+	current, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{0, 1}), 10)
 	if err != nil || len(current.Matches) != 1 || current.Matches[0].Path != "Notes/a.md" {
 		t.Fatalf("fresh semantic checkpoint depended on stale FTS: %+v err=%v", current, err)
 	}
@@ -421,7 +459,7 @@ func TestSemanticTokenizerIdentityPreventsLegacyVectorReuse(t *testing.T) {
 	if got, err := inspectSemanticIndex(context.Background(), p, incompatible); err != nil || got.Status != "profile_mismatch" {
 		t.Fatalf("vectors were reusable with another tokenizer implementation: %+v err=%v", got, err)
 	}
-	if _, err := searchSemantic(context.Background(), p, "", incompatible, []float32{1, 0}, 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
+	if _, err := searchSemantic(context.Background(), p, "", incompatible, fixedQuery([]float32{1, 0}), 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
 		t.Fatalf("query reused vectors from another tokenizer implementation: %v", err)
 	}
 	legacy := semanticProfileV1{
@@ -468,7 +506,7 @@ func TestSemanticTokenizerIdentityPreventsLegacyVectorReuse(t *testing.T) {
 	if got, err := inspectSemanticIndex(context.Background(), p, profile); err != nil || got.Status != "profile_mismatch" {
 		t.Fatalf("legacy tokenizer index was not identified as incompatible: %+v err=%v", got, err)
 	}
-	if _, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
+	if _, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 10); err == nil || coded(err).Code != "SEMANTIC_PROFILE_MISMATCH" {
 		t.Fatalf("legacy vectors were silently reused: %v", err)
 	}
 
@@ -476,7 +514,7 @@ func TestSemanticTokenizerIdentityPreventsLegacyVectorReuse(t *testing.T) {
 	if err != nil || rebuilt.Status != "current" || rebuilt.ProfileID != profileID || rebuilt.ProfileID == legacyID {
 		t.Fatalf("explicit refresh did not replace legacy tokenizer vectors: %+v err=%v (prior=%+v)", rebuilt, err, indexed)
 	}
-	if got, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err != nil || len(got.Matches) != 1 {
+	if got, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 10); err != nil || len(got.Matches) != 1 {
 		t.Fatalf("rebuilt tokenizer profile is not searchable: %+v err=%v", got, err)
 	}
 }
@@ -638,7 +676,7 @@ func TestSemanticSourceMismatchDoesNotLeakCachedEvidence(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := searchSemantic(context.Background(), p, "", profile, []float32{1, 0}, 10); err == nil || coded(err).Code != "INDEX_INVALID" {
+	if _, err := searchSemantic(context.Background(), p, "", profile, fixedQuery([]float32{1, 0}), 10); err == nil || coded(err).Code != "INDEX_INVALID" {
 		t.Fatalf("mismatched Git provenance was served: %v", err)
 	}
 	terms, _ := compileSearchTerms([]string{"semantic-alpha"})
@@ -671,5 +709,38 @@ func TestSemanticRefreshRejectsEmbedderFailureWithoutReplacingCheckpoint(t *test
 	status, err := inspectSemanticIndex(context.Background(), p, profile)
 	if err != nil || status.Status != "current" || status.Indexed != old.Indexed || status.Passages != old.Passages {
 		t.Fatalf("embedder failure changed checkpoint: %+v err=%v", status, err)
+	}
+}
+
+func fixedQuery(vector []float32) semanticQuery {
+	return func(context.Context) ([]float32, error) { return vector, nil }
+}
+
+func TestSemanticQueryUsesProvisioningDeadline(t *testing.T) {
+	p, _ := semanticProject(t, map[string]string{"Notes/example.md": "# Example\n\nsemantic-alpha\n"})
+	buildLexicalIndex(t, p)
+	profile := syntheticProfile()
+	if _, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*localGitTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	query := func(queryCtx context.Context) ([]float32, error) {
+		got, ok := queryCtx.Deadline()
+		if !ok || !got.Equal(deadline) {
+			t.Errorf("query deadline = %v, want provisioning deadline %v", got, deadline)
+		}
+		return []float32{1, 0}, nil
+	}
+	if _, err := searchSemantic(ctx, p, "", profile, query, 1); err != nil {
+		t.Fatal(err)
+	}
+	terms, err := compileSearchTerms([]string{"semantic-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hybridSearch(ctx, p, "", []string{"semantic-alpha"}, terms, profile, query, 1, false); err != nil {
+		t.Fatal(err)
 	}
 }

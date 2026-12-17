@@ -53,7 +53,6 @@ func TestSemanticCLIReportsOfflineCacheMiss(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"search", "--json", "--semantic", "--query", "offline model cache"},
 		{"index", "--refresh", "--semantic", "--json"},
 	} {
 		code, out, stderr := c.callWithEnv(offline, nil, args...)
@@ -183,6 +182,21 @@ func seedSemanticModelCache(t *testing.T, sourceDir, cacheHome string) {
 		}
 		if err := cached.Close(); err != nil {
 			t.Fatalf("close cached test model artifact %q: %v", artifact.Path, err)
+		}
+	}
+}
+
+func TestSemanticSearchMissingCheckpointBeforeModelLoad(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	c.mustCall(t, nil, "index", "--refresh", "--json")
+	cache := t.TempDir()
+	env := []string{"HF_HUB_OFFLINE=1", "HOME=" + cache, "XDG_CACHE_HOME=" + cache, "XDG_CONFIG_HOME=" + cache, "AppData=" + cache, "LocalAppData=" + cache}
+	for _, mode := range []string{"--semantic", "--hybrid"} {
+		code, out, stderr := c.callWithEnv(env, nil, "search", "--json", mode, "--query", "#124")
+		var got result
+		if code != 2 || stderr != "" || json.Unmarshal(out, &got) != nil || got.Status != "error" || got.Error == nil || got.Error.Code != "INDEX_MISSING" {
+			t.Errorf("%s missing checkpoint: exit=%d output=%q stderr=%q", mode, code, out, stderr)
 		}
 	}
 }

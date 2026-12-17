@@ -1,6 +1,7 @@
 package awl
 
 import (
+	"context"
 	"flag"
 	"fmt"
 )
@@ -17,7 +18,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	})
 	directory := fs.String("directory", "", "project-relative directory")
 	limit := fs.Int("limit", 20, "maximum returned matches")
-	semantic := fs.Bool("semantic", false, "use the pinned Granite semantic index with one query")
+	semantic := fs.Bool("semantic", false, "use the Granite semantic index with one query")
 	hybrid := fs.Bool("hybrid", false, "combine lexical and semantic rankings with one query")
 	sections := fs.Bool("sections", false, "return heading-aware source passages")
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
@@ -48,24 +49,28 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if semanticMode {
 		ctx, cancel := semanticOperationContext(semanticModelProvisionTimeout)
 		defer cancel()
-		model, err := openGraniteSemanticModel(ctx)
-		if err != nil {
-			return c.emitError(err)
-		}
-		defer func() {
-			if err := model.close(); err != nil {
-				fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
+		profile := pinnedGraniteProfile()
+		query := func(ctx context.Context) ([]float32, error) {
+			model, err := openGraniteSemanticModel(ctx)
+			if err != nil {
+				return nil, err
 			}
-		}()
-		embeddings, err := model.embed(ctx, queries)
-		if err != nil {
-			return c.emitError(searchScanError(ctx, err))
+			defer func() {
+				if err := model.close(); err != nil {
+					fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
+				}
+			}()
+			embeddings, err := model.embed(ctx, queries)
+			if err != nil {
+				return nil, searchScanError(ctx, err)
+			}
+			return embeddings[0], nil
 		}
 		if *hybrid {
-			response, err = hybridSearch(ctx, p, prefix, queries, terms, model.profile, embeddings[0], *limit, *related)
+			response, err = hybridSearch(ctx, p, prefix, queries, terms, profile, query, *limit, *related)
 		} else {
 			var semanticResponse semanticSearchResponse
-			semanticResponse, err = searchSemantic(ctx, p, prefix, model.profile, embeddings[0], *limit)
+			semanticResponse, err = searchSemantic(ctx, p, prefix, profile, query, *limit)
 			response = semanticResponse.searchResponse()
 		}
 	} else if *fts {

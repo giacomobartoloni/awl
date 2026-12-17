@@ -125,7 +125,7 @@ func TestSemanticCLIRequiresExplicitOptInContract(t *testing.T) {
 		{"search", "--query", "offline notes", "--semantic", "--fts5", "--json"},
 		{"search", "--query", "offline notes", "--hybrid", "--sections", "--json"},
 		{"index", "--semantic", "--json"},
-		{"search", "--query", "offline notes", "--semantic", "--model-dir", "unused"},
+		{"search", "--json", "--query", "offline notes", "--semantic", "--model-dir", "unused"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := Run(args, nil, &stdout, &stderr); code == 0 || !strings.Contains(stdout.String(), `"code":"USAGE"`) {
