@@ -310,7 +310,7 @@ Ordinary literal search matches case-insensitive substrings and does not require
 
 ### Experimental semantic and hybrid retrieval
 
-In an interactive terminal, `awl index --refresh` shows document progress on stderr. With `--semantic`, it also reports model verification, downloads (bytes received and percentage when the size is known), passage extraction and embedding. Longer operations show an estimated time remaining when the total is known. Progress is disabled with `--json`, redirected stderr or `TERM=dumb`.
+In an interactive terminal, `awl index --refresh` shows document progress on stderr. With `--semantic`, it also reports model verification, downloads (bytes received and percentage when the size is known), passage extraction and embedding. Longer operations show an estimated time remaining when the total is known. With `--json`, progress stays on interactive stderr and stdout carries only the JSON response. Redirect stderr or set `TERM=dumb` to disable progress.
 
 GoMLX may report a retry with concrete input shapes on the first batch. Check the final `semantic_status` for the outcome. If managed Markdown changes during embedding, AWL rejects the outdated result with `INDEX_STALE`. Rerun `awl index --refresh --semantic` once writes finish.
 

@@ -146,12 +146,18 @@ func TestSemanticCLIRequiresExplicitOptInContract(t *testing.T) {
 func TestSemanticCancellationUsesExistingSearchLimitDiagnostic(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	if d := coded(semanticRefreshError(ctx, context.Canceled)); d.Code != "SEARCH_LIMIT" || d.Message != "semantic index refresh canceled" {
+		t.Fatalf("refresh cancellation=%+v", d)
+	}
 	if err := searchScanError(ctx, context.Canceled); coded(err).Code != "SEARCH_LIMIT" {
 		t.Fatalf("cancellation diagnostic=%+v", coded(err))
 	}
 
 	deadlineCtx, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer stop()
+	if d := coded(semanticRefreshError(deadlineCtx, context.DeadlineExceeded)); d.Code != "SEARCH_LIMIT" || d.Message != "semantic index refresh deadline exceeded" {
+		t.Fatalf("refresh deadline=%+v", d)
+	}
 	if err := searchScanError(deadlineCtx, context.DeadlineExceeded); coded(err).Code != "SEARCH_LIMIT" {
 		t.Fatalf("deadline diagnostic=%+v", coded(err))
 	}

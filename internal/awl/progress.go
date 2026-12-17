@@ -15,12 +15,12 @@ import (
 type progressKey struct{}
 
 // Progress belongs to one synchronous CLI operation. Keep it off response streams.
-func (c *cli) withProgress(ctx context.Context) context.Context {
-	f, ok := c.stderr.(*os.File)
-	if c.jsonOut || !ok || os.Getenv("TERM") == "dumb" || !term.IsTerminal(int(f.Fd())) {
+func withProgress(ctx context.Context, stderr io.Writer) context.Context {
+	f, ok := stderr.(*os.File)
+	if !ok || os.Getenv("TERM") == "dumb" || !term.IsTerminal(int(f.Fd())) {
 		return ctx
 	}
-	return context.WithValue(ctx, progressKey{}, c.stderr)
+	return context.WithValue(ctx, progressKey{}, stderr)
 }
 
 func progressMessage(ctx context.Context, message string) {

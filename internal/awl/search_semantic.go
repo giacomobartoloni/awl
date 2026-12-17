@@ -446,6 +446,18 @@ func embedPassages(ctx context.Context, p project, revision, fingerprint string,
 	return vectors, nil
 }
 
+// Keep the existing error code for callers that handle interrupted searches.
+func semanticRefreshError(ctx context.Context, err error) error {
+	switch ctx.Err() {
+	case context.Canceled:
+		return fail("SEARCH_LIMIT", "semantic index refresh canceled")
+	case context.DeadlineExceeded:
+		return fail("SEARCH_LIMIT", "semantic index refresh deadline exceeded")
+	default:
+		return err
+	}
+}
+
 // refreshSemanticIndex embeds a bounded batch before taking SQLite's writer
 // transaction, then publishes vectors and checkpoint together. rebuild skips
 // the unchanged-profile fast path but still leaves the previous snapshot intact
@@ -530,7 +542,7 @@ func refreshSemanticIndex(ctx context.Context, p project, profile semanticProfil
 	vectors, err := embedPassages(ctx, p, revision, fingerprint, texts, embed)
 	if err != nil {
 		if ctx.Err() != nil {
-			return semanticIndexStatus{}, searchScanError(ctx, err)
+			return semanticIndexStatus{}, semanticRefreshError(ctx, err)
 		}
 		return semanticIndexStatus{}, err
 	}
@@ -538,7 +550,7 @@ func refreshSemanticIndex(ctx context.Context, p project, profile semanticProfil
 	encoded := make([][]byte, len(vectors))
 	for i := range vectors {
 		if err := ctx.Err(); err != nil {
-			return semanticIndexStatus{}, searchScanError(ctx, err)
+			return semanticIndexStatus{}, semanticRefreshError(ctx, err)
 		}
 		encoded[i], err = encodeSemanticVector(profile, vectors[i])
 		if err != nil {
@@ -580,7 +592,7 @@ passage_start_byte,passage_end_byte,passage_start_line,passage_end_line,embeddin
 	for i, passage := range passages {
 		if err := ctx.Err(); err != nil {
 			insert.Close()
-			return semanticIndexStatus{}, searchScanError(ctx, err)
+			return semanticIndexStatus{}, semanticRefreshError(ctx, err)
 		}
 		if _, err := insert.ExecContext(ctx, profileID, passage.path, passage.oid,
 			passage.sectionStartByte, passage.sectionEndByte, passage.sectionStartLine, passage.sectionEndLine,
