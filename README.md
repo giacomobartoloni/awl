@@ -183,7 +183,7 @@ An example instruction for an agent:
 
 > Inspect the current project worklog before substantive work. Record relevant findings, decisions, and outcomes using awl. Do not initialize or rebind the project without authorization. Check operation results and read back changes before reporting completion.
 
-Worklogs are recorded explicitly. `awl` does not automatically capture agent conversations or sessions, index documents, or retrieve context without being invoked.
+Worklogs are recorded explicitly. `awl` does not automatically capture agent conversations or sessions, maintain a search index, or retrieve context without being invoked. Use `awl search --query TEXT --json` to discover original evidence in the current local worklog.
 
 ## Team collaboration
 
@@ -234,6 +234,7 @@ No Obsidian, Google Drive, daemon, or agent-specific SDK is required. Plain Mark
 | Initialize project storage | `awl init [--slug NAME]` |
 | List documents | `awl ls [DIRECTORY]` |
 | Read a document | `awl read Notes/example.md` |
+| Search committed Markdown | `awl search --query "fast-forward" --json` |
 | Create without overwriting | `awl create Notes/example.md --input draft.md` |
 | Replace one exact body match | `awl edit Notes/example.md --input edit.json` |
 | Move without rewriting links | `awl move Notes/example.md Plans/example.md` |
@@ -254,8 +255,8 @@ For exact flags, payload formats, exit codes, audit behavior, and safety rules, 
 
 | Available today | Not implemented / not certified |
 | --- | --- |
-| Local Git-backed Markdown operations and audit history | Automatic session capture and background sync |
-| Guarded YAML metadata edits and request replay | Document search, indexing, and integrated retrieval |
+| Local Git-backed Markdown operations, literal search and audit history | Automatic session capture and background sync |
+| Guarded YAML metadata edits and request replay | Persistent indexing, semantic/hybrid retrieval |
 | Explicit fast-forward-only Git sync | Merge/reconciliation of divergent histories |
 | Local diagnostics and reusable agent skill | Production-grade durability and full cross-platform operation coverage |
 | GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |

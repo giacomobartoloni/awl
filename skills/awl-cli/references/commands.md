@@ -62,6 +62,19 @@ awl read Notes/example.md --json
 - Separate reads may see different revisions if another writer publishes between commands; do not assume a cross-command snapshot transaction.
 - Paths are **project-relative Markdown paths**, e.g. `Notes/example.md`, not absolute source-file paths. Invalid/traversal/reserved paths are rejected.
 
+## Search committed Markdown
+
+```sh
+awl search --query "fast-forward" --query divergence --limit 10 --json
+awl search --query "recovery" --directory Notes
+```
+
+Search is a read-only lexical baseline, scanning the current local managed Git snapshot. Repeat `--query` (1-16 UTF-8 literal terms, up to 256 bytes each) for OR matching; matching is Unicode simple case-insensitive within individual physical lines, including frontmatter. Equivalent terms count once. No regex syntax, stemming, semantic search, metadata filters, or persistent index. Results rank by number of distinct matched terms descending, then path and line ascending. The optional directory uses the same segment-safe rules as `ls`. Limit 1-100, default 20.
+
+JSON reports `status`, `project`, `revision`, `matching_lines`, `truncated`, and `matches` (an empty array for no matches). Each match has `path`, 1-based physical `line`, `matched_terms`, a verbatim UTF-8 `excerpt` (max 1024 bytes excluding the line terminator), 1-based `excerpt_start_byte`, and `excerpt_truncated`. Excerpts include the earliest matching term; later terms on a long line may be outside the excerpt. Text output quotes paths and excerpts; use JSON for automation.
+
+No match is a successful empty result, not evidence that the underlying concept is absent. No partial success is returned when the scan fails. The scan is bounded to 4096 documents, 128 MiB total blob bytes, existing Git per-command output limits, and a 45-second scan deadline; narrow the directory on limit failure. Search does not sync, write an index, create audit commits, or search the source checkout. A subsequent read may observe a newer revision; compare revisions before relying on coordinates. A hit is not proof of authority, factual correctness, or implementation status.
+
 ## Create a new document
 
 ```sh
