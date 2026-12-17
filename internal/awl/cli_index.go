@@ -1,6 +1,7 @@
 package awl
 
 import (
+	"context"
 	"flag"
 	"fmt"
 )
@@ -28,22 +29,23 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 	if *semantic {
 		ctx, cancel := semanticOperationContext(semanticModelProvisionTimeout)
 		defer cancel()
+		ctx = withProgress(ctx, c.stderr)
 		model, err := openGraniteSemanticModel(ctx)
 		if err != nil {
-			return c.emitError(err)
+			return c.emitError(semanticRefreshError(ctx, err))
 		}
 		defer func() {
 			if err := model.close(); err != nil {
 				fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
 			}
 		}()
-		lexical, err := inspectSearchIndex(p, true, *rebuild)
+		lexical, err := inspectSearchIndex(ctx, p, true, *rebuild)
 		if err != nil {
-			return c.emitError(err)
+			return c.emitError(semanticRefreshError(ctx, err))
 		}
 		semantic, err := refreshSemanticIndex(ctx, p, model.profile, model.embed, *rebuild)
 		if err != nil {
-			return c.emitError(searchScanError(ctx, err))
+			return c.emitError(semanticRefreshError(ctx, err))
 		}
 		response := semanticRefreshResponse{
 			Status: semantic.Status, Project: p.Slug, Revision: semantic.Revision,
@@ -57,7 +59,7 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 		}
 		return 0
 	}
-	status, err := inspectSearchIndex(p, *refresh, *rebuild)
+	status, err := inspectSearchIndex(withProgress(context.Background(), c.stderr), p, *refresh, *rebuild)
 	if err != nil {
 		return c.emitError(err)
 	}

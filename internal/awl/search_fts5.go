@@ -73,7 +73,7 @@ func populateFTS(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlo
 	}
 	defer linkInsert.Close()
 	count := 0
-	err = scanIndexBlobs(ctx, p, blobs, func(path, body string) error {
+	err = scanIndexBlobs(ctx, "Indexing documents", p, blobs, func(path, body string) error {
 		md, err := parseSearchMarkdown(ctx, body)
 		if err != nil {
 			return err

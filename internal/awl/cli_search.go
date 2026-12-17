@@ -49,6 +49,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if semanticMode {
 		ctx, cancel := semanticOperationContext(semanticModelProvisionTimeout)
 		defer cancel()
+		ctx = withProgress(ctx, c.stderr)
 		profile := pinnedGraniteProfile()
 		query := func(ctx context.Context) ([]float32, error) {
 			model, err := openGraniteSemanticModel(ctx)

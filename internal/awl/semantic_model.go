@@ -60,6 +60,7 @@ type graniteSemanticModel struct {
 }
 
 func openGraniteSemanticModel(ctx context.Context) (*graniteSemanticModel, error) {
+	progressMessage(ctx, "Verifying Granite model cache...")
 	snapshotDir, err := downloadGraniteModel(ctx)
 	if err != nil {
 		return nil, err
@@ -70,6 +71,7 @@ func openGraniteSemanticModel(ctx context.Context) (*graniteSemanticModel, error
 		return nil, searchScanError(ctx, err)
 	}
 
+	progressMessage(ctx, "Loading Granite model...")
 	session, err := hugot.NewGoSession(ctx)
 	if err != nil {
 		return nil, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("create local GoMLX session: %v", err))
@@ -118,35 +120,29 @@ func semanticOperationContext(timeout time.Duration) (context.Context, func()) {
 }
 
 func (m *graniteSemanticModel) embed(ctx context.Context, texts []string) ([][]float32, error) {
-	embeddings := make([][]float32, len(texts))
-	for start := 0; start < len(texts); start += maxSemanticBatchSize {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		end := min(start+maxSemanticBatchSize, len(texts))
-		batch := texts[start:end]
-		if err := m.validateInputs(batch); err != nil {
-			return nil, err
-		}
-		raw, err := m.pipeline.RunRaw(ctx, batch)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, fail("SEMANTIC_INFERENCE_FAILED", fmt.Sprintf("run Granite inference batch: %v", err))
-		}
-		// GoMLX inference is synchronous and cannot be interrupted mid-call. Stop
-		// before the next batch and discard this result if cancellation arrived.
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		batchEmbeddings, err := graniteCLSEmbeddings(raw)
-		if err != nil {
-			return nil, fail("SEMANTIC_INFERENCE_FAILED", err.Error())
-		}
-		copy(embeddings[start:end], batchEmbeddings)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return embeddings, nil
+	if err := m.validateInputs(texts); err != nil {
+		return nil, err
+	}
+	raw, err := m.pipeline.RunRaw(ctx, texts)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fail("SEMANTIC_INFERENCE_FAILED", fmt.Sprintf("run Granite inference batch: %v", err))
+	}
+	// GoMLX inference is synchronous and cannot be interrupted mid-call. Stop
+	// before the next batch and discard this result if cancellation arrived.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	batchEmbeddings, err := graniteCLSEmbeddings(raw)
+	if err != nil {
+		return nil, fail("SEMANTIC_INFERENCE_FAILED", err.Error())
+	}
+	return batchEmbeddings, nil
 }
 
 func (m *graniteSemanticModel) validateInputs(texts []string) error {
@@ -242,9 +238,9 @@ func downloadPinnedSemanticModelToCache(ctx context.Context, cacheRoot, modelID,
 		return "", fail("SEMANTIC_MODEL_UNAVAILABLE", err.Error())
 	}
 	client := semanticModelHTTPClient()
-	fmt.Fprintf(os.Stderr, "Downloading pinned semantic model %s at %s (%d files)\n", modelID, revision, len(missing))
 
-	for _, artifact := range missing {
+	for i, artifact := range missing {
+		progressMessage(ctx, fmt.Sprintf("Downloading %d/%d %s", i+1, len(missing), artifact.Path))
 		if err := ctx.Err(); err != nil {
 			return "", fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("pinned semantic model provisioning was canceled or timed out: %v", err))
 		}
@@ -362,7 +358,10 @@ func downloadPinnedSemanticArtifact(ctx context.Context, client *http.Client, en
 	defer os.Remove(tempPath)
 
 	hasher := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(response.Body, maxBytes+1))
+	bar := newProgress(ctx, "Download", response.ContentLength, true)
+	bar.update(0)
+	size, copyErr := io.Copy(io.MultiWriter(file, hasher, bar), io.LimitReader(response.Body, maxBytes+1))
+	bar.finish()
 	if copyErr != nil {
 		_ = file.Close()
 		return 0, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("read model artifact %q: %v", artifact.Path, copyErr))

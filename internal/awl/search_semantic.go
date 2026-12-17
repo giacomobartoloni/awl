@@ -7,11 +7,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite/vec"
@@ -392,6 +394,70 @@ func inspectSemanticIndex(ctx context.Context, p project, profile semanticProfil
 	return status, nil
 }
 
+// A changed revision can be an audit-only commit. Reject only changes to managed Markdown.
+func checkSemanticSnapshot(ctx context.Context, p project, revision, fingerprint string) (string, error) {
+	current, err := headCommit(p)
+	if err != nil || current == revision {
+		return current, err
+	}
+	blobs, err := listDocumentBlobs(ctx, p, current, "")
+	if err != nil {
+		return "", err
+	}
+	if documentFingerprint(blobs) != fingerprint {
+		return "", fail("INDEX_STALE", fmt.Sprintf("managed Markdown changed during semantic refresh (%s to %s). Retry awl index --refresh --semantic after writes finish", revision, current))
+	}
+	return current, nil
+}
+
+func embedPassages(ctx context.Context, p project, revision, fingerprint string, texts []string, embed semanticEmbedder) ([][]float32, error) {
+	vectors := make([][]float32, 0, len(texts))
+	if len(texts) == 0 {
+		return vectors, nil
+	}
+	// Leave the first inference on its own line for GoMLX's fallback diagnostic.
+	progressMessage(ctx, fmt.Sprintf("Embedding %d passages...", len(texts)))
+	lastCheck := time.Now()
+	bar := newProgress(ctx, "Embedding passages", int64(len(texts)), false)
+	defer bar.finish()
+	for start := 0; start < len(texts); start += maxSemanticBatchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if time.Since(lastCheck) >= 10*time.Second {
+			current, err := checkSemanticSnapshot(ctx, p, revision, fingerprint)
+			if err != nil {
+				return nil, err
+			}
+			revision = current
+			lastCheck = time.Now()
+		}
+		end := min(start+maxSemanticBatchSize, len(texts))
+		batch, err := embed(ctx, texts[start:end])
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) != end-start {
+			return nil, fail("INVALID_VECTOR", "embedder returned a different number of vectors than source passages")
+		}
+		vectors = append(vectors, batch...)
+		bar.update(int64(end))
+	}
+	return vectors, nil
+}
+
+// Keep the existing error code for callers that handle interrupted searches.
+func semanticRefreshError(ctx context.Context, err error) error {
+	switch ctx.Err() {
+	case context.Canceled:
+		return fail("SEARCH_LIMIT", "semantic index refresh canceled")
+	case context.DeadlineExceeded:
+		return fail("SEARCH_LIMIT", "semantic index refresh deadline exceeded")
+	default:
+		return err
+	}
+}
+
 // refreshSemanticIndex embeds a bounded batch before taking SQLite's writer
 // transaction, then publishes vectors and checkpoint together. rebuild skips
 // the unchanged-profile fast path but still leaves the previous snapshot intact
@@ -473,20 +539,18 @@ func refreshSemanticIndex(ctx context.Context, p project, profile semanticProfil
 	for i := range passages {
 		texts[i] = passages[i].text
 	}
-	vectors, err := embed(ctx, texts)
+	vectors, err := embedPassages(ctx, p, revision, fingerprint, texts, embed)
 	if err != nil {
 		if ctx.Err() != nil {
-			return semanticIndexStatus{}, searchScanError(ctx, err)
+			return semanticIndexStatus{}, semanticRefreshError(ctx, err)
 		}
 		return semanticIndexStatus{}, err
 	}
-	if len(vectors) != len(passages) {
-		return semanticIndexStatus{}, fail("INVALID_VECTOR", "embedder returned a different number of vectors than source passages")
-	}
+	progressMessage(ctx, "Saving semantic index...")
 	encoded := make([][]byte, len(vectors))
 	for i := range vectors {
 		if err := ctx.Err(); err != nil {
-			return semanticIndexStatus{}, searchScanError(ctx, err)
+			return semanticIndexStatus{}, semanticRefreshError(ctx, err)
 		}
 		encoded[i], err = encodeSemanticVector(profile, vectors[i])
 		if err != nil {
@@ -510,16 +574,9 @@ func refreshSemanticIndex(ctx context.Context, p project, profile semanticProfil
 	if _, err := semanticSchemaState(ctx, tx, true); err != nil {
 		return semanticIndexStatus{}, err
 	}
-	currentRevision, err := headCommit(p)
+	currentRevision, err := checkSemanticSnapshot(ctx, p, revision, fingerprint)
 	if err != nil {
 		return semanticIndexStatus{}, err
-	}
-	currentBlobs, err := listDocumentBlobs(ctx, p, currentRevision, "")
-	if err != nil {
-		return semanticIndexStatus{}, err
-	}
-	if documentFingerprint(currentBlobs) != fingerprint {
-		return semanticIndexStatus{}, fail("INDEX_STALE", "managed documents changed during semantic refresh; retry")
 	}
 
 	if _, err := tx.ExecContext(ctx, "DELETE FROM semantic_passages"); err != nil {
@@ -535,7 +592,7 @@ passage_start_byte,passage_end_byte,passage_start_line,passage_end_line,embeddin
 	for i, passage := range passages {
 		if err := ctx.Err(); err != nil {
 			insert.Close()
-			return semanticIndexStatus{}, searchScanError(ctx, err)
+			return semanticIndexStatus{}, semanticRefreshError(ctx, err)
 		}
 		if _, err := insert.ExecContext(ctx, profileID, passage.path, passage.oid,
 			passage.sectionStartByte, passage.sectionEndByte, passage.sectionStartLine, passage.sectionEndLine,
@@ -602,7 +659,7 @@ func extractSemanticPassages(ctx context.Context, p project, blobs []documentBlo
 	for _, blob := range blobs {
 		oids[blob.path] = blob.oid
 	}
-	err := scanIndexBlobs(ctx, p, blobs, func(path, body string) error {
+	err := scanIndexBlobs(ctx, "Reading documents", p, blobs, func(path, body string) error {
 		return walkSemanticPassages(ctx, path, oids[path], body, func(passage semanticPassage) error {
 			inputBytes += len(passage.text)
 			if inputBytes > maxSemanticInputBytes {
