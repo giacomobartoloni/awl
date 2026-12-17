@@ -4,7 +4,7 @@
 
 ### Shared, durable memory for coding agents.
 
-**A local-first CLI for recording, finding, and sharing engineering context in Markdown.**
+A local-first CLI that keeps project decisions, failed attempts, and test results in Git-backed Markdown.
 
 [![Release](https://img.shields.io/github/v/release/giacomobartoloni/awl)](https://github.com/giacomobartoloni/awl/releases/latest)
 [![Homebrew](https://img.shields.io/badge/Homebrew-tap-FBB040?logo=homebrew&logoColor=black)](https://github.com/giacomobartoloni/homebrew-tap)
@@ -12,7 +12,7 @@
 ![Active](https://img.shields.io/badge/status-active-brightgreen)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
-[Install](#installation) · [Quick start](#quick-start) · [Agent skill](#use-with-coding-agents) · [Commands](#command-reference) · [Status](#project-status)
+[Install](#installation) · [Quick start](#quick-start) · [Search](#find-evidence) · [Agent skill](#use-with-coding-agents) · [Commands](#command-reference) · [Status](#project-status)
 
 </div>
 
@@ -22,21 +22,154 @@ brew install giacomobartoloni/tap/awl
 
 ## Why awl?
 
-Coding agents work across sessions, projects, and handoffs. Their findings, decisions, and unfinished tasks can get lost when a session ends or a different agent takes over.
+When a new agent takes over a bug fix, the diff shows what changed. It may leave out which approach failed, which test caught the bug, or what still needs checking.
 
-`awl` (AgentWorklog CLI) provides a project-scoped worklog that people and agents can read, search, and update explicitly. It preserves recorded findings and decisions across sessions and agent harnesses so later work can build on them.
+With `awl` (AgentWorklog CLI), you record those details in a project worklog. A later session can search for the failing test, open the original note, and check whether the finding still applies. People and agents can use the same Markdown from different tools.
 
-- **Keep context across sessions.** Record activities, findings, decisions, plans, and follow-ups as plain Markdown with optional YAML frontmatter.
-- **Work locally.** Read and write without a network connection; a separate managed Git repository stores document history and audit information.
-- **Make targeted changes.** Create without overwriting, replace one exact body match, and change supported metadata without rewriting unrelated content.
-- **Share deliberately.** Synchronize with a configured Git remote using explicit, fast-forward-only operations.
-- **Find the source.** Search committed Markdown and inspect original excerpts and their locations. Optional indexed, semantic, and hybrid searches help discover related evidence.
-- **Use any agent harness.** Text output, optional JSON responses, request IDs, and a reusable agent skill support predictable CLI workflows.
-
-Worklog entries can contain proposals, historical decisions, or unverified findings. Check relevant evidence against current code, tests, and accepted decisions before acting. AWL does not automatically capture conversations or determine which claims are authoritative. Markdown conventions are up to the team.
+- **Local by default.** Worklog changes go to a separate managed Git repository. The source checkout stays clean.
+- **Shared on your terms.** Linked worktrees share one local worklog. Across machines, [sync explicitly](#team-collaboration) with a trusted Git remote.
+- **Selective by design.** You choose what to record and retrieve. AWL does not capture conversations or inject notes into a session automatically.
 
 > [!IMPORTANT]
 > Keep independent backups of the managed worklog. Git synchronization is fast-forward only and does not resolve divergent histories automatically.
+
+## Quick start
+
+[Install awl](#installation) and check `awl help search` if you are using an older release. Run the following examples from an existing, disposable source Git repository with a configured Git author name and email. The examples use a POSIX-compatible shell; see the PowerShell alternative below for creating the document on Windows.
+
+### 1. Initialize the worklog
+
+```sh
+awl doctor
+awl init
+```
+
+`init` infers the project slug; use `awl init --slug my-project` to set it explicitly. It creates a separate managed Git store and records the canonical binding under the source repository's Git common directory. It writes nothing to the source working tree and never edits `.gitignore`; `--no-update-gitignore` is accepted only as a deprecated no-op. It does not stage or commit source files. Initialize only when you intend to change project configuration.
+
+### 2. Leave a handoff for the next session
+
+This fictional login bug illustrates what to preserve. In a real worklog, record only checks you ran and omit credentials and private session content.
+
+```sh
+awl create Activities/fix-login.md --request-id fix-login-create-001 <<'EOF'
+---
+status: in_progress
+---
+
+# Fix login validation
+
+## Goal
+Reject expired tokens even when their signatures are valid.
+
+## Findings
+Checking the signature alone left TestExpiredToken failing.
+After adding an expiry check, TestExpiredToken passed locally.
+
+## Next step
+Check the boundary case where expiry equals the current time.
+EOF
+```
+
+PowerShell alternative (save the same Markdown as a UTF-8 file, then pass its path):
+
+```powershell
+awl create Activities/fix-login.md --input draft.md --request-id fix-login-create-001
+```
+
+The path is relative to the managed worklog, not the source working tree. `Activities/` and `status` are example conventions, not mandatory CLI schemas.
+
+### 3. Resume from a test name
+
+In a fresh session in the same project, start with the identifier you know. Literal search needs no index or model.
+
+```sh
+awl search --query "TestExpiredToken" --json
+awl read Activities/fix-login.md --json
+```
+
+Search returns the worklog path, line, excerpt, and revision. Read the returned path and compare revisions. If they differ, repeat the search before relying on line numbers.
+
+The note explains why checking the signature was insufficient. It leaves the equality case open. Check the current implementation and tests before reusing the fix. Record the boundary test result before marking the activity complete.
+
+### 4. Close the loop
+
+Suppose the boundary test passed in this fictional example. Replace the open step with the observed result, then update the status and read back the handoff.
+
+```sh
+printf '%s' '{"old":"## Next step\nCheck the boundary case where expiry equals the current time.","new":"## Verification\nTestExpiryAtCurrentTime passed locally. The token was rejected."}' |
+  awl edit Activities/fix-login.md --input - --request-id fix-login-result-001
+awl metadata set Activities/fix-login.md /status completed --request-id fix-login-complete-001
+awl read Activities/fix-login.md
+```
+
+Check each command before continuing. If a write outcome is unclear, inspect the document first. Retry with the original request ID and identical payload.
+
+## Use with coding agents
+
+Expose the [`awl-cli` skill](skills/awl-cli/SKILL.md) through your agent harness. Try this instruction in an initialized project.
+
+> Before changing login validation, search the worklog for TestExpiredToken. Read the original note and compare it with the current tests. Tell me what still needs verification. After the change, update the note with the result, the source revision if known, and any remaining risk. Read it back. Keep the update local.
+
+## Find evidence
+
+Search covers committed Markdown in the local worklog. It does not search your source checkout or contact the worklog remote. Choose a mode based on what you remember.
+
+| What you remember | Mode | Preparation |
+| --- | --- | --- |
+| A test name, error fragment, or exact wording | Literal substring (default) | None |
+| A phrase such as `expiry check` | `--fts5` | Refresh the lexical index |
+| The idea in different words | `--semantic` | Refresh the semantic index |
+| Both wording and meaning | `--hybrid` | Refresh both indexes with a semantic refresh |
+
+### Experimental SQLite FTS5 retrieval
+
+On a locally initialized project, explicitly refresh the disposable Markdown index:
+
+```sh
+awl index --refresh --json
+awl index --json
+awl search --query "expiry check" --fts5 --json
+awl search --query expiry --fts5 --related --context-bytes 8000 --json
+```
+
+Ordinary literal search matches case-insensitive substrings and does not require a model. Each FTS5 `--query` value is treated as one ordered token phrase after SQLite's tokenizer; repeated values are ORed. A phrase is not a bag of words or FTS query syntax. Queries accept 1–16 values, each at most 256 UTF-8 bytes; `--limit` is 1–100. Missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md) and [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md).
+
+### Experimental semantic and hybrid retrieval
+
+The first run may download a model. Set `HF_HUB_OFFLINE=1` to prevent downloads. To try these modes, explicitly build the semantic index and try a query:
+
+```sh
+awl index --refresh --semantic --json
+awl search --semantic --query "How do we reject old login tokens?" --json
+awl search --hybrid --query "expiry check" --related --context-bytes 8000 --json
+```
+
+Semantic and hybrid search return ranked candidates, which can include historical or irrelevant material. Inspect the source excerpts and verify their applicability. Use literal or FTS5 search when you know the exact wording. Refresh the index explicitly after changing documents if it becomes stale.
+
+In an interactive terminal, `awl index --refresh` shows document progress on stderr. With `--semantic`, it also reports model verification, downloads (bytes received and percentage when the size is known), passage extraction and embedding. Longer operations show an estimated time remaining when the total is known. With `--json`, progress stays on interactive stderr and stdout carries only the JSON response. Redirect stderr or set `TERM=dumb` to disable progress.
+
+AWL uses concrete input shapes from the first Granite batch to avoid the GoMLX dynamic compilation retry. Existing v0.6.0 indexes remain compatible. See the [v0.6.1 release notes](docs/releases/v0.6.1.md).
+
+Check the final `semantic_status` for the outcome. If managed Markdown changes during embedding, AWL rejects the outdated result with `INDEX_STALE`. Rerun `awl index --refresh --semantic` once writes finish.
+
+Semantic retrieval uses IBM Granite Embedding 97M Multilingual R2 at a pinned revision. On the first explicit semantic or hybrid operation, AWL downloads the ten manifest-listed files into its model cache if that exact snapshot is not already present. By default, the cache root is the platform user cache directory followed by `awl/models`. Set `models.cacheDir` in the AWL user configuration file to choose a different root. The cache is reused across projects and works offline once complete. AWL verifies every artifact before loading it. Lexical commands never download a model. Semantic and hybrid search require one query of at most 256 UTF-8 bytes. They do not refresh during search, expand the query, truncate input, or fall back to lexical retrieval. Hybrid applies the same FTS phrase behavior described above and fuses its result list with semantic retrieval. See the [model provisioning design](docs/design/2026-12-16-lazy-granite-model-provisioning.md) and [semantic retrieval design](docs/design/2026-12-15-semantic-retrieval-integration.md) for cache, profile identity, bounds, and verification details.
+
+## Team collaboration
+
+Agents working in the same source repository or its linked worktrees can use the same local managed worklog. For work across machines, configure an optional shared Git destination:
+
+```sh
+awl remote add git@example.com:team/worklogs.git --branch worklogs/my-project
+awl sync
+```
+
+Replace the example URL and branch with the intended destination. `remote add` only configures the target; `sync` performs the explicit exchange. On another machine, initialize an authorized local project with the same project identity and remote target, then synchronize before making changes.
+
+`sync` supports first publication to an absent branch, fast-forward publication and import, and adoption from a recognized pristine local bootstrap. After an authorized sync, the second agent can repeat the [test-name lookup](#quick-start) to find the published result.
+
+**Important limits:** divergent or unrelated meaningful histories are rejected; automatic merges, force pushes, history rewrites, and background synchronization are not supported. Each project has one authoritative remote URL-and-branch target. Separate branches do not provide access isolation. The target must be trusted by the user; its name does not prove project identity.
+
+See the [command reference](skills/awl-cli/references/commands.md) for remote setup and pre-verification branch changes.
 
 ## Installation
 
@@ -130,87 +263,6 @@ Recovery needs no author identity and leaves the binding and remote unchanged. R
 
 Text output reports `status: recovered`, project, local and remote commit, remote branch, `continuity: unproven` and a warning. `awl recover --json` returns the same information as structured fields (`commit`, `remote_commit`, `remote_branch`, `continuity`, `warning`). Exit 0 means recovery installed; exit 2 means refusal/failure (structured `error.code` with JSON), exit 4 means JSON output failed. Errors include `RECOVERY_REMOTE_MISSING`, `SYNC_REMOTE_UNAVAILABLE`, `SYNC_REMOTE_CHANGED`, `SYNC_UNSUPPORTED_HISTORY`, `MANAGED_REPO_EXISTS`, `MANAGED_REPO_CORRUPT`, `MANAGED_REPO_INACCESSIBLE`, `RECOVERY_DESTINATION_EXISTS`, `RECOVERY_UNSAFE_PATH`, `RECOVERY_PATH_CHANGED`, `PROJECT_CONFLICT`, and `REMOTE_NOT_CONFIGURED`. Do not use recovery to overwrite or repair an existing repository. This is a process-interruption safety boundary, not a power-loss durability guarantee.
 
-## Quick start
-
-Run the following examples from an existing, disposable source Git repository with a configured Git author name and email. The examples use a POSIX-compatible shell; see the PowerShell alternative below for creating the document on Windows.
-
-### 1. Initialize the worklog
-
-```sh
-awl doctor
-awl init
-```
-
-`init` infers the project slug; use `awl init --slug my-project` to set it explicitly. It creates a separate managed Git store and records the canonical binding under the source repository's Git common directory. It writes nothing to the source working tree and never edits `.gitignore`; `--no-update-gitignore` is accepted only as a deprecated no-op. It does not stage or commit source files. Initialize only when you intend to change project configuration.
-
-### 2. Record an activity
-
-```sh
-awl create Activities/fix-login.md --request-id fix-login-create-001 <<'EOF'
----
-status: in_progress
----
-
-# Fix login validation
-
-## Goal
-Handle expired authentication tokens.
-
-## Findings
-Token expiry must be checked before use.
-EOF
-```
-
-PowerShell alternative (save the same Markdown as a UTF-8 file, then pass its path):
-
-```powershell
-awl create Activities/fix-login.md --input draft.md --request-id fix-login-create-001
-```
-
-The path is relative to the managed worklog, not the source working tree. `Activities/` and `status` are example conventions, not mandatory CLI schemas.
-
-### 3. Record an outcome and retrieve it later
-
-After completing the example task, update its status and verify the document:
-
-```sh
-awl metadata set Activities/fix-login.md /status completed --request-id fix-login-complete-001
-awl ls Activities
-awl read Activities/fix-login.md
-awl ls --json
-```
-
-`read` prints the Markdown itself; `ls` prints document paths. The JSON form of `ls` also exposes the resolved project and revision. To retry an ambiguous write, first inspect the current state and reuse the original request ID with the identical payload.
-
-To find a past finding by its wording or an identifier, run `awl search --query "Token expiry" --json`, then read the returned document. See the retrieval examples below for indexed search and bounded evidence.
-
-## Use with coding agents
-
-The reusable [`awl-cli` agent skill](skills/awl-cli/SKILL.md) explains the CLI commands, safe document changes, retry semantics, and how to verify results. Install or expose the skill according to your agent harness; this repository does not provide a universal skill installer.
-
-An example instruction for an agent:
-
-> Inspect the current project worklog before substantive work. Record relevant findings, decisions, and outcomes using awl. Do not initialize or rebind the project without authorization. Check operation results and read back changes before reporting completion.
-
-Worklogs are recorded explicitly. Agents can invoke `awl search --query TEXT --json` to discover original evidence in the current local worklog. Indexed search requires an explicit refresh, and `awl` does not retrieve context without being invoked.
-
-## Team collaboration
-
-Agents working in the same source repository or its linked worktrees can use the same local managed worklog. For work across machines, configure an optional shared Git destination:
-
-```sh
-awl remote add git@example.com:team/worklogs.git --branch worklogs/my-project
-awl sync
-```
-
-Replace the example URL and branch with the intended destination. `remote add` only configures the target; `sync` performs the explicit exchange. On another machine, initialize an authorized local project with the same project identity and remote target, then synchronize before making changes.
-
-`sync` supports first publication to an absent branch, fast-forward publication and import, and adoption from a recognized pristine local bootstrap. A second agent can retrieve the first agent’s published work using `awl sync`, `awl ls`, and `awl read`.
-
-**Important limits:** divergent or unrelated meaningful histories are rejected; automatic merges, force pushes, history rewrites, and background synchronization are not supported. Each project has one authoritative remote URL-and-branch target. Separate branches do not provide access isolation. The target must be trusted by the user; its name does not prove project identity.
-
-See the [command reference](skills/awl-cli/references/commands.md) for remote setup and pre-verification branch changes.
-
 ## How it works
 
 ```text
@@ -240,10 +292,12 @@ No Obsidian, Google Drive, daemon, or agent-specific SDK is required. Plain Mark
 | --- | --- |
 | Inspect the CLI | `awl --help`, `awl help COMMAND`, `awl --version` |
 | Diagnose local setup | `awl doctor [--json]` |
+| Recover missing storage | `awl recover` (see [recovery limits](#recover-missing-managed-storage)) |
 | Initialize project storage | `awl init [--slug NAME]` |
 | List documents | `awl ls [DIRECTORY]` |
 | Read a document | `awl read Notes/example.md` |
 | Search committed Markdown | `awl search --query "fast-forward" --json` |
+| Inspect or refresh the lexical index | `awl index --json`, `awl index --refresh --json` |
 | Create without overwriting | `awl create Notes/example.md --input draft.md` |
 | Replace one exact body match | `awl edit Notes/example.md --input edit.json` |
 | Move without rewriting links | `awl move Notes/example.md Plans/example.md` |
@@ -299,36 +353,3 @@ Open a [GitHub issue](https://github.com/giacomobartoloni/awl/issues) or a focus
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0**. See [LICENSE](LICENSE).
-
-### Experimental SQLite FTS5 retrieval
-
-On a locally initialized project, explicitly refresh the disposable Markdown index:
-
-```sh
-awl index --refresh --json
-awl index --json
-awl search --query "fast-forward" --fts5 --json
-awl search --query divergence --fts5 --related --context-bytes 8000 --json
-```
-
-Ordinary literal search matches case-insensitive substrings and does not require a model. Each FTS5 `--query` value is treated as one ordered token phrase after SQLite's tokenizer; repeated values are ORed. A phrase is not a bag of words or FTS query syntax. Queries accept 1–16 values, each at most 256 UTF-8 bytes; `--limit` is 1–100. Missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md) and [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md).
-
-### Experimental semantic and hybrid retrieval
-
-After initializing a project, explicitly build the semantic index and try a query:
-
-```sh
-awl index --refresh --semantic --json
-awl search --semantic --query "Why was synchronization rejected?" --json
-awl search --hybrid --query "fast-forward" --related --context-bytes 8000 --json
-```
-
-Semantic and hybrid search return ranked candidates, which can include historical or irrelevant material. Inspect the source excerpts and verify their applicability. Use literal or FTS5 search when you know the exact wording. Refresh the index explicitly after changing documents if it becomes stale.
-
-In an interactive terminal, `awl index --refresh` shows document progress on stderr. With `--semantic`, it also reports model verification, downloads (bytes received and percentage when the size is known), passage extraction and embedding. Longer operations show an estimated time remaining when the total is known. With `--json`, progress stays on interactive stderr and stdout carries only the JSON response. Redirect stderr or set `TERM=dumb` to disable progress.
-
-AWL uses concrete input shapes from the first Granite batch to avoid the GoMLX dynamic compilation retry. Existing v0.6.0 indexes remain compatible. See the [v0.6.1 release notes](docs/releases/v0.6.1.md).
-
-Check the final `semantic_status` for the outcome. If managed Markdown changes during embedding, AWL rejects the outdated result with `INDEX_STALE`. Rerun `awl index --refresh --semantic` once writes finish.
-
-Semantic retrieval uses IBM Granite Embedding 97M Multilingual R2 at a pinned revision. On the first explicit semantic or hybrid operation, AWL downloads the ten manifest-listed files into its model cache if that exact snapshot is not already present. By default, the cache root is the platform user cache directory followed by `awl/models`. Set `models.cacheDir` in the AWL user configuration file to choose a different root. The cache is reused across projects and works offline once complete. Set HF_HUB_OFFLINE=1 to prevent network access. AWL verifies every artifact before loading it. Lexical commands never download a model. Semantic and hybrid search require one query of at most 256 UTF-8 bytes. They do not refresh during search, expand the query, truncate input, or fall back to lexical retrieval. Hybrid applies the same FTS phrase behavior described above and fuses its result list with semantic retrieval. See the [model provisioning design](docs/design/2026-12-16-lazy-granite-model-provisioning.md) and [semantic retrieval design](docs/design/2026-12-15-semantic-retrieval-integration.md) for cache, profile identity, bounds, and verification details.
