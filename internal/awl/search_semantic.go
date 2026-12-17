@@ -866,6 +866,8 @@ func (q semanticQuery) encode(ctx context.Context, profile semanticProfile) ([]b
 }
 
 func searchSemantic(ctx context.Context, p project, prefix string, profile semanticProfile, query semanticQuery, limit int) (semanticSearchResponse, error) {
+	// Model provisioning may outlast the local Git validation deadline.
+	operationCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, localGitTimeout)
 	defer cancel()
 	profileID, _, err := profile.identity()
@@ -888,7 +890,7 @@ func searchSemantic(ctx context.Context, p project, prefix string, profile seman
 		return semanticSearchResponse{}, err
 	}
 	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(operationCtx, nil)
 	if err != nil {
 		return semanticSearchResponse{}, err
 	}
@@ -915,10 +917,12 @@ func searchSemantic(ctx context.Context, p project, prefix string, profile seman
 			return semanticSearchResponse{}, fail("INDEX_STALE", "run semantic refresh before semantic search")
 		}
 	}
-	queryBytes, err := query.encode(ctx, profile)
+	queryBytes, err := query.encode(operationCtx, profile)
 	if err != nil {
 		return semanticSearchResponse{}, err
 	}
+	ctx, cancelSearch := context.WithTimeout(operationCtx, localGitTimeout)
+	defer cancelSearch()
 	candidates, total, err := semanticCandidateSections(ctx, tx, profile, queryBytes, prefix, limit)
 	if err != nil {
 		return semanticSearchResponse{}, err
@@ -937,6 +941,8 @@ func searchSemantic(ctx context.Context, p project, prefix string, profile seman
 // their shared Git section identity. Graph expansion stays downstream of
 // fusion, and callers can pass the result to the existing context assembler.
 func hybridSearch(ctx context.Context, p project, prefix string, queries []string, terms []*regexp.Regexp, profile semanticProfile, query semanticQuery, limit int, related bool) (searchResponse, error) {
+	// Model provisioning may outlast the local Git validation deadline.
+	operationCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, localGitTimeout)
 	defer cancel()
 	if limit < 1 || limit > maxSearchResults {
@@ -965,7 +971,7 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 		return searchResponse{}, err
 	}
 	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(operationCtx, nil)
 	if err != nil {
 		return searchResponse{}, err
 	}
@@ -999,10 +1005,12 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 			return searchResponse{}, err
 		}
 	}
-	queryBytes, err := query.encode(ctx, profile)
+	queryBytes, err := query.encode(operationCtx, profile)
 	if err != nil {
 		return searchResponse{}, err
 	}
+	ctx, cancelSearch := context.WithTimeout(operationCtx, localGitTimeout)
+	defer cancelSearch()
 	// Each arm can contribute distinct sections. Keep the candidate pool wider
 	// than the final result page so truncation after fusion is observable.
 	candidateLimit := min(maxSearchResults, limit*2)

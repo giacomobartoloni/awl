@@ -18,18 +18,17 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 	refresh := fs.Bool("refresh", false, "refresh derived index from local Git")
 	rebuild := fs.Bool("rebuild", false, "force full rebuild of a recognized index")
 	semantic := fs.Bool("semantic", false, "also build the explicitly opted-in semantic index")
-	modelDir := fs.String("model-dir", "", "path to the explicitly provisioned pinned Granite model")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *rebuild && !*refresh || *semantic && (!*refresh || *modelDir == "") || !*semantic && *modelDir != "" {
-		return c.emitError(fail("USAGE", "index accepts --refresh, optional --rebuild with --refresh, and --semantic --model-dir PATH with --refresh"))
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *rebuild && !*refresh || *semantic && !*refresh {
+		return c.emitError(fail("USAGE", "index accepts --refresh, optional --rebuild with --refresh, and --semantic with --refresh"))
 	}
 	p, err := resolve(c.explicit)
 	if err != nil {
 		return c.emitError(err)
 	}
 	if *semantic {
-		ctx, cancel := semanticOperationContext(indexRefreshTimeout)
+		ctx, cancel := semanticOperationContext(semanticModelProvisionTimeout)
 		defer cancel()
-		model, err := openGraniteSemanticModel(ctx, *modelDir)
+		model, err := openGraniteSemanticModel(ctx)
 		if err != nil {
 			return c.emitError(err)
 		}

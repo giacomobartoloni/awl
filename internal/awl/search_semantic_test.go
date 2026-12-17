@@ -715,3 +715,32 @@ func TestSemanticRefreshRejectsEmbedderFailureWithoutReplacingCheckpoint(t *test
 func fixedQuery(vector []float32) semanticQuery {
 	return func(context.Context) ([]float32, error) { return vector, nil }
 }
+
+func TestSemanticQueryUsesProvisioningDeadline(t *testing.T) {
+	p, _ := semanticProject(t, map[string]string{"Notes/example.md": "# Example\n\nsemantic-alpha\n"})
+	buildLexicalIndex(t, p)
+	profile := syntheticProfile()
+	if _, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*localGitTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	query := func(queryCtx context.Context) ([]float32, error) {
+		got, ok := queryCtx.Deadline()
+		if !ok || !got.Equal(deadline) {
+			t.Errorf("query deadline = %v, want provisioning deadline %v", got, deadline)
+		}
+		return []float32{1, 0}, nil
+	}
+	if _, err := searchSemantic(ctx, p, "", profile, query, 1); err != nil {
+		t.Fatal(err)
+	}
+	terms, err := compileSearchTerms([]string{"semantic-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hybridSearch(ctx, p, "", []string{"semantic-alpha"}, terms, profile, query, 1, false); err != nil {
+		t.Fatal(err)
+	}
+}
