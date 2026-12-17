@@ -1,0 +1,10 @@
+{
+  "Specs/sync.md": "# Publication\nUse compare-and-swap to reject divergent references.\nSee [recovery](recovery.md).\n",
+  "Specs/recovery.md": "# Recovery\nNever overwrite accepted commits.\n",
+  "Activities/old.md": "# Historical experiment\nDivergence was ignored in the abandoned prototype.\n",
+  "Activities/final.md": "# Accepted decision\nDivergence requires explicit resolution.\n",
+  "Specs/limits.md": "# Limits\r\nThe café fixture preserves UTF-8 and CRLF.\r\nFR-04 requires bounded reads.\r\n",
+  "Activities/check.md": "# Validation\nGIT_OUTPUT_LIMIT was handled correctly.\n",
+  "Other/decoy.md": "# Limits\nFR 04 is an unrelated identifier.\n",
+  "Notes/preview.md": "# Ranking\nA token phrase can span\nmultiple physical lines.\n"
+}
