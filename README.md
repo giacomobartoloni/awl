@@ -2,9 +2,9 @@
 
 # awl
 
-### Persistent worklogs for coding agents.
+### Shared, durable memory for coding agents.
 
-**A local-first CLI for recording, versioning, and sharing coding-agent work in Markdown.**
+**A local-first CLI for recording, finding, and sharing engineering context in Markdown.**
 
 [![Release](https://img.shields.io/github/v/release/giacomobartoloni/awl)](https://github.com/giacomobartoloni/awl/releases/latest)
 [![Homebrew](https://img.shields.io/badge/Homebrew-tap-FBB040?logo=homebrew&logoColor=black)](https://github.com/giacomobartoloni/homebrew-tap)
@@ -24,13 +24,16 @@ brew install giacomobartoloni/tap/awl
 
 Coding agents work across sessions, projects, and handoffs. Their findings, decisions, and unfinished tasks can get lost when a session ends or a different agent takes over.
 
-`awl` (AgentWorklog CLI) provides a controlled, project-scoped worklog that people and agents can read and update explicitly. It is not a prescribed Markdown worklog format or a chat-history collector.
+`awl` (AgentWorklog CLI) provides a project-scoped worklog that people and agents can read, search, and update explicitly. It preserves recorded findings and decisions across sessions and agent harnesses so later work can build on them.
 
 - **Keep context across sessions.** Record activities, findings, decisions, plans, and follow-ups as plain Markdown with optional YAML frontmatter.
 - **Work locally.** Read and write without a network connection; a separate managed Git repository stores document history and audit information.
 - **Make targeted changes.** Create without overwriting, replace one exact body match, and change supported metadata without rewriting unrelated content.
 - **Share deliberately.** Synchronize with a configured Git remote using explicit, fast-forward-only operations.
+- **Find the source.** Search committed Markdown and inspect original excerpts and their locations. Optional indexed, semantic, and hybrid searches help discover related evidence.
 - **Use any agent harness.** Text output, optional JSON responses, request IDs, and a reusable agent skill support predictable CLI workflows.
+
+Worklog entries can contain proposals, historical decisions, or unverified findings. Check relevant evidence against current code, tests, and accepted decisions before acting. AWL does not automatically capture conversations or determine which claims are authoritative. Markdown conventions are up to the team.
 
 > [!IMPORTANT]
 > `awl` is experimental. Evaluate it with disposable projects and noncritical documents, keep independent backups, and do not assume production-grade durability or automatic conflict resolution.
@@ -179,6 +182,8 @@ awl ls --json
 
 `read` prints the Markdown itself; `ls` prints document paths. The JSON form of `ls` also exposes the resolved project and revision. To retry an ambiguous write, first inspect the current state and reuse the original request ID with the identical payload.
 
+To find a past finding by its wording or an identifier, run `awl search --query "Token expiry" --json`, then read the returned document. See the retrieval examples below for indexed search and bounded evidence.
+
 ## Use with coding agents
 
 The reusable [`awl-cli` agent skill](skills/awl-cli/SKILL.md) explains the CLI commands, safe document changes, retry semantics, and how to verify results. Install or expose the skill according to your agent harness; this repository does not provide a universal skill installer.
@@ -187,7 +192,7 @@ An example instruction for an agent:
 
 > Inspect the current project worklog before substantive work. Record relevant findings, decisions, and outcomes using awl. Do not initialize or rebind the project without authorization. Check operation results and read back changes before reporting completion.
 
-Worklogs are recorded explicitly. `awl` does not automatically capture agent conversations or sessions, maintain a search index, or retrieve context without being invoked. Use `awl search --query TEXT --json` to discover original evidence in the current local worklog.
+Worklogs are recorded explicitly. Agents can invoke `awl search --query TEXT --json` to discover original evidence in the current local worklog. Indexed search requires an explicit refresh, and `awl` does not retrieve context without being invoked.
 
 ## Team collaboration
 
@@ -309,6 +314,16 @@ awl search --query divergence --fts5 --related --context-bytes 8000 --json
 Ordinary literal search matches case-insensitive substrings and does not require a model. Each FTS5 `--query` value is treated as one ordered token phrase after SQLite's tokenizer; repeated values are ORed. A phrase is not a bag of words or FTS query syntax. Queries accept 1–16 values, each at most 256 UTF-8 bytes; `--limit` is 1–100. Missing or stale indexes are rejected, not implicitly refreshed. Index updates never publish Git commits or synchronize documents. See the [design](docs/design/2026-12-13-sqlite-fts5-retrieval.md) and [scalability increment](docs/design/2026-12-14-indexed-retrieval-scalability.md).
 
 ### Experimental semantic and hybrid retrieval
+
+After initializing a project, explicitly build the semantic index and try a query:
+
+```sh
+awl index --refresh --semantic --json
+awl search --semantic --query "Why was synchronization rejected?" --json
+awl search --hybrid --query "fast-forward" --related --context-bytes 8000 --json
+```
+
+Semantic and hybrid search return ranked candidates, which can include historical or irrelevant material. Inspect the source excerpts and verify their applicability. Use literal or FTS5 search when you know the exact wording. Refresh the index explicitly after changing documents if it becomes stale.
 
 In an interactive terminal, `awl index --refresh` shows document progress on stderr. With `--semantic`, it also reports model verification, downloads (bytes received and percentage when the size is known), passage extraction and embedding. Longer operations show an estimated time remaining when the total is known. With `--json`, progress stays on interactive stderr and stdout carries only the JSON response. Redirect stderr or set `TERM=dumb` to disable progress.
 
