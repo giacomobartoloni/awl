@@ -4,7 +4,7 @@ Experimental developer tooling, not a public AWL command, production quality gat
 
 ## Synthetic smoke
 
-From the repository root with Go 1.25, Git and Python 3.11+:
+From the repository root with Go 1.27.5 or later, Git and Python 3.11+:
 
 ```sh
 go build -o ./bin/awl ./cmd/awl
