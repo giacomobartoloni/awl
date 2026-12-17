@@ -157,6 +157,9 @@ func hydrateFTS(ctx context.Context, p project, blobs []documentBlob, candidates
 					hit := ftsPassage(path, body[start:end], first, last, headings, terms)
 					score := candidate.score
 					hit.BM25 = &score
+					hit.sectionIdentity = semanticSectionIdentity{
+						path: path, oid: candidate.oid, startByte: candidate.start, endByte: candidate.end,
+					}
 					hits[i] = hit
 				}
 			}
