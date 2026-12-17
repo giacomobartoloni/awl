@@ -124,7 +124,7 @@ jobs:
           NO_PROXY: ''
           CGO_ENABLED: '0'
           GOEXPERIMENT: simd
-        run: go test -count=1 -run '^(TestCLIContractLexicalSearchNeedsNoModelProvisioning|TestSemanticHybridCLIWithProvisionedModel)$' ./internal/awl
+        run: go test -count=1 -run '^(TestCLIContractLexicalSearchNeedsNoModelProvisioning|TestSemanticHybridCLIWithProvisionedModel|TestGraniteConcreteEquivalence)$' ./internal/awl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
