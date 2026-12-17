@@ -101,3 +101,16 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 	}
 	t.Fatalf("natural-language hybrid query did not return its source-grounded semantic result: %+v", hybrid.Matches)
 }
+
+func TestSemanticSearchMissingCheckpointBeforeModelLoad(t *testing.T) {
+	c := fixture(t)
+	c.init(t)
+	c.mustCall(t, nil, "index", "--refresh", "--json")
+	for _, mode := range []string{"--semantic", "--hybrid"} {
+		code, out, stderr := c.call(nil, "search", "--json", mode, "--query", "#124", "--model-dir", t.TempDir())
+		var got result
+		if code != 2 || stderr != "" || json.Unmarshal(out, &got) != nil || got.Status != "error" || got.Error == nil || got.Error.Code != "INDEX_MISSING" {
+			t.Errorf("%s missing checkpoint: exit=%d output=%q stderr=%q", mode, code, out, stderr)
+		}
+	}
+}

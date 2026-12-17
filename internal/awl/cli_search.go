@@ -1,6 +1,7 @@
 package awl
 
 import (
+	"context"
 	"flag"
 	"fmt"
 )
@@ -49,24 +50,28 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if semanticMode {
 		ctx, cancel := semanticOperationContext(localGitTimeout)
 		defer cancel()
-		model, err := openGraniteSemanticModel(ctx, *modelDir)
-		if err != nil {
-			return c.emitError(err)
-		}
-		defer func() {
-			if err := model.close(); err != nil {
-				fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
+		profile := pinnedGraniteProfile()
+		query := func(ctx context.Context) ([]float32, error) {
+			model, err := openGraniteSemanticModel(ctx, *modelDir)
+			if err != nil {
+				return nil, err
 			}
-		}()
-		embeddings, err := model.embed(ctx, queries)
-		if err != nil {
-			return c.emitError(searchScanError(ctx, err))
+			defer func() {
+				if err := model.close(); err != nil {
+					fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
+				}
+			}()
+			embeddings, err := model.embed(ctx, queries)
+			if err != nil {
+				return nil, searchScanError(ctx, err)
+			}
+			return embeddings[0], nil
 		}
 		if *hybrid {
-			response, err = hybridSearch(ctx, p, prefix, queries, terms, model.profile, embeddings[0], *limit, *related)
+			response, err = hybridSearch(ctx, p, prefix, queries, terms, profile, query, *limit, *related)
 		} else {
 			var semanticResponse semanticSearchResponse
-			semanticResponse, err = searchSemantic(ctx, p, prefix, model.profile, embeddings[0], *limit)
+			semanticResponse, err = searchSemantic(ctx, p, prefix, profile, query, *limit)
 			response = semanticResponse.searchResponse()
 		}
 	} else if *fts {

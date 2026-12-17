@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite/vec"
 )
@@ -630,11 +631,14 @@ func walkSemanticPassages(ctx context.Context, path, oid, body string, visit fun
 		if err != nil {
 			return err
 		}
+		lineOffset, lineNumber := sectionStart, sectionFirst
 		for _, span := range ranges {
 			if err := ctx.Err(); err != nil {
 				return searchScanError(ctx, err)
 			}
-			startLine := physicalLineCount(body[:span[0]]) + 1
+			lineNumber += strings.Count(body[lineOffset:span[0]], "\n")
+			lineOffset = span[0]
+			startLine := lineNumber
 			endLine := startLine + physicalLineCount(body[span[0]:span[1]]) - 1
 			passage := semanticPassage{
 				path: path, oid: oid,
@@ -653,15 +657,17 @@ func walkSemanticPassages(ctx context.Context, path, oid, body string, visit fun
 	})
 }
 
-// Split only at original physical line boundaries, preferring a blank
-// paragraph boundary. A single overlong line is rejected instead of cut at an
-// arbitrary byte or code point.
+// Prefer paragraph and physical line boundaries. A line larger than the
+// passage limit is split at UTF-8 code point boundaries in the original body.
 func semanticPassageRanges(ctx context.Context, body string, start, end int) ([][2]int, error) {
 	if start < 0 || end < start || end > len(body) {
 		return nil, fail("INTERNAL_ERROR", "semantic source range is outside its document")
 	}
 	if start == end || strings.TrimSpace(body[start:end]) == "" {
 		return nil, nil
+	}
+	if !utf8.ValidString(body[start:end]) {
+		return nil, fail("INVALID_CONTENT", "semantic source must be valid UTF-8")
 	}
 	var ranges [][2]int
 	for cursor := start; cursor < end; {
@@ -673,17 +679,24 @@ func semanticPassageRanges(ctx context.Context, body string, start, end int) ([]
 			break
 		}
 		lastLine, lastParagraph := -1, -1
-		for pos := cursor; pos < end; {
-			line, next := physicalLine(body, pos)
-			if next <= pos {
-				break
-			}
-			if next-cursor > maxSemanticPassageBytes {
+		limit := cursor + maxSemanticPassageBytes
+		for pos := cursor; pos < limit; {
+			newline := strings.IndexByte(body[pos:limit], '\n')
+			if newline < 0 {
 				if pos == cursor {
-					return nil, fail("SEARCH_LIMIT", "a semantic source line exceeds the bounded passage size")
+					boundary := limit
+					for boundary > cursor && !utf8.RuneStart(body[boundary]) {
+						boundary--
+					}
+					if boundary == cursor {
+						return nil, fail("SEARCH_LIMIT", "semantic source has no safe UTF-8 boundary within the passage bound")
+					}
+					lastLine = boundary
 				}
 				break
 			}
+			next := pos + newline + 1
+			line := strings.TrimSuffix(body[pos:next-1], "\r")
 			lastLine = next
 			if strings.TrimSpace(line) == "" {
 				lastParagraph = next
@@ -841,14 +854,21 @@ func hydrateSemantic(ctx context.Context, p project, revision, prefix string, ca
 	return matches, nil
 }
 
-func searchSemantic(ctx context.Context, p project, prefix string, profile semanticProfile, query []float32, limit int) (semanticSearchResponse, error) {
+// Defer inference until the search snapshot and its profile have been validated.
+type semanticQuery func(context.Context) ([]float32, error)
+
+func (q semanticQuery) encode(ctx context.Context, profile semanticProfile) ([]byte, error) {
+	vector, err := q(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return encodeSemanticVector(profile, vector)
+}
+
+func searchSemantic(ctx context.Context, p project, prefix string, profile semanticProfile, query semanticQuery, limit int) (semanticSearchResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, localGitTimeout)
 	defer cancel()
 	profileID, _, err := profile.identity()
-	if err != nil {
-		return semanticSearchResponse{}, err
-	}
-	queryBytes, err := encodeSemanticVector(profile, query)
 	if err != nil {
 		return semanticSearchResponse{}, err
 	}
@@ -895,6 +915,10 @@ func searchSemantic(ctx context.Context, p project, prefix string, profile seman
 			return semanticSearchResponse{}, fail("INDEX_STALE", "run semantic refresh before semantic search")
 		}
 	}
+	queryBytes, err := query.encode(ctx, profile)
+	if err != nil {
+		return semanticSearchResponse{}, err
+	}
 	candidates, total, err := semanticCandidateSections(ctx, tx, profile, queryBytes, prefix, limit)
 	if err != nil {
 		return semanticSearchResponse{}, err
@@ -912,7 +936,7 @@ func searchSemantic(ctx context.Context, p project, prefix string, profile seman
 // hybridSearch uses the current FTS5 candidates, exact cosine candidates and
 // their shared Git section identity. Graph expansion stays downstream of
 // fusion, and callers can pass the result to the existing context assembler.
-func hybridSearch(ctx context.Context, p project, prefix string, queries []string, terms []*regexp.Regexp, profile semanticProfile, query []float32, limit int, related bool) (searchResponse, error) {
+func hybridSearch(ctx context.Context, p project, prefix string, queries []string, terms []*regexp.Regexp, profile semanticProfile, query semanticQuery, limit int, related bool) (searchResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, localGitTimeout)
 	defer cancel()
 	if limit < 1 || limit > maxSearchResults {
@@ -926,10 +950,6 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 		return searchResponse{}, err
 	}
 	profileID, _, err := profile.identity()
-	if err != nil {
-		return searchResponse{}, err
-	}
-	queryBytes, err := encodeSemanticVector(profile, query)
 	if err != nil {
 		return searchResponse{}, err
 	}
@@ -978,6 +998,10 @@ func hybridSearch(ctx context.Context, p project, prefix string, queries []strin
 		if err != nil {
 			return searchResponse{}, err
 		}
+	}
+	queryBytes, err := query.encode(ctx, profile)
+	if err != nil {
+		return searchResponse{}, err
 	}
 	// Each arm can contribute distinct sections. Keep the candidate pool wider
 	// than the final result page so truncation after fusion is observable.

@@ -257,8 +257,7 @@ func graniteCLSEmbeddings(raw *pipelines.RawFeatureOutput) ([][]float32, error) 
 		return nil, errors.New("pinned Granite model output batch size does not match")
 	}
 	embeddings := make([][]float32, len(raw.HiddenStates))
-	manifestDigest := sha256.Sum256(graniteManifestBytes)
-	profile := graniteSemanticProfile(hex.EncodeToString(manifestDigest[:]))
+	profile := pinnedGraniteProfile()
 	for i, tokens := range raw.HiddenStates {
 		if len(tokens) == 0 || len(tokens[0]) != graniteEmbeddingSize {
 			return nil, fmt.Errorf("pinned Granite output %d has no CLS vector", i)
@@ -285,4 +284,9 @@ func graniteSemanticProfile(manifestHash string) semanticProfile {
 		Normalized:              true,
 		Metric:                  "cosine",
 	}
+}
+
+func pinnedGraniteProfile() semanticProfile {
+	digest := sha256.Sum256(graniteManifestBytes)
+	return graniteSemanticProfile(hex.EncodeToString(digest[:]))
 }
