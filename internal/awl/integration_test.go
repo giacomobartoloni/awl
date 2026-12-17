@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,37 @@ import (
 )
 
 type testCLI struct{ Binary, Source, Data string }
+
+// Share only the executable. Each fixture owns its Git repository and data.
+var fixtureBinary func() (string, error)
+
+func TestMain(m *testing.M) {
+	var buildDir string
+	fixtureBinary = sync.OnceValues(func() (string, error) {
+		if bin := os.Getenv("AWL_TEST_CLI_BINARY"); bin != "" {
+			return filepath.Abs(bin)
+		}
+		if bin := os.Getenv("AWL_TEST_SEMANTIC_CLI_BINARY"); bin != "" {
+			return filepath.Abs(bin)
+		}
+		dir, err := os.MkdirTemp("", "awl-test-cli-*")
+		if err != nil {
+			return "", err
+		}
+		buildDir = dir
+		bin := filepath.Join(dir, "awl")
+		build := exec.Command("go", "build", "-o", bin, "./cmd/awl")
+		build.Dir = filepath.Join("..", "..")
+		if out, err := build.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("build CLI: %w: %s", err, out)
+		}
+		return bin, nil
+	})
+	m.Run()
+	if buildDir != "" {
+		os.RemoveAll(buildDir)
+	}
+}
 
 func fixture(t *testing.T) testCLI {
 	t.Helper()
@@ -30,17 +62,9 @@ func fixture(t *testing.T) testCLI {
 	if err := os.Mkdir(src, 0700); err != nil {
 		t.Fatal(err)
 	}
-	repo := filepath.Clean(filepath.Join("..", ".."))
-	bin := os.Getenv("AWL_TEST_SEMANTIC_CLI_BINARY")
-	if bin == "" {
-		bin = filepath.Join(root, "awl")
-		build := exec.Command("go", "build", "-o", bin, "./cmd/awl")
-		build.Dir = repo
-		if out, e := build.CombinedOutput(); e != nil {
-			t.Fatalf("build: %v: %s", e, out)
-		}
-	} else if absolute, err := filepath.Abs(bin); err == nil {
-		bin = absolute
+	bin, err := fixtureBinary()
+	if err != nil {
+		t.Fatal(err)
 	}
 	c := testCLI{Binary: bin, Source: src, Data: filepath.Join(root, "data")}
 	c.git(t, "init", "-q", "-b", "main")
