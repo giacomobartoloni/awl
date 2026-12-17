@@ -121,7 +121,7 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 		"AppData=" + configHome,
 	}
 	code, out, stderr = c.callWithEnv(offline, nil, "index", "--refresh", "--semantic", "--json")
-	if code != 0 {
+	if code != 0 || strings.Contains(stderr, "GoMLX: dynamic execution failed") {
 		t.Fatalf("semantic index with a preseeded AWL cache: exit=%d output=%q stderr=%q", code, out, stderr)
 	}
 	var semanticIndex struct {
@@ -135,7 +135,7 @@ func TestSemanticHybridCLIWithProvisionedModel(t *testing.T) {
 
 	code, out, stderr = c.callWithEnv(offline, nil, "search", "--json", "--hybrid", "--query", query, "--directory", "Notes", "--limit", "5")
 	var hybrid searchResponse
-	if code != 0 {
+	if code != 0 || strings.Contains(stderr, "GoMLX: dynamic execution failed") {
 		t.Fatalf("offline natural-language hybrid query: exit=%d output=%q stderr=%q", code, out, stderr)
 	}
 	if err := json.Unmarshal(out, &hybrid); err != nil || hybrid.Status != "ok" || hybrid.RankingMode != "reciprocal-rank-fusion" {

@@ -65,6 +65,28 @@ func openGraniteSemanticModel(ctx context.Context) (*graniteSemanticModel, error
 	if err != nil {
 		return nil, err
 	}
+	model, err := loadGraniteSemanticModel(ctx, snapshotDir)
+	if err != nil {
+		return nil, err
+	}
+
+	// Granite's ONNX Expand leaves the attention mask's head axis dynamic.
+	// Select Hugot's concrete fallback before the first batch, while the
+	// session is still private. ResetExec applies the flags to the executor.
+	backend := model.model.GoMLXModel
+	if backend.DynamicAxesEnabled {
+		backend.DynamicAxesEnabled = false
+		backend.PaddingEnabled = true
+		if err := backend.ResetExec(); err != nil {
+			_ = model.close()
+			return nil, fail("SEMANTIC_MODEL_UNAVAILABLE", fmt.Sprintf("configure concrete Granite input shapes: %v", err))
+		}
+	}
+	return model, nil
+}
+
+// loadGraniteSemanticModel opens a verified snapshot with Hugot's default executor.
+func loadGraniteSemanticModel(ctx context.Context, snapshotDir string) (*graniteSemanticModel, error) {
 	digest := sha256.Sum256(graniteManifestBytes)
 	manifestHash := hex.EncodeToString(digest[:])
 	if err := ctx.Err(); err != nil {
