@@ -73,21 +73,25 @@ See the [installation guide](docs/installation.md) for checksum verification, ex
 
 ### Install with Go
 
-With Go 1.27.5 or later:
+The module uses a pinned dependency replacement. With Go 1.27.5 or later, build from a checkout so Go applies it:
 
 ```sh
-go install github.com/giacomobartoloni/awl/cmd/awl@latest
+git clone https://github.com/giacomobartoloni/awl.git
+cd awl
+# Optionally check out a published tag, for example after release:
+# git checkout v0.6.0
+CGO_ENABLED=0 GOEXPERIMENT=simd go install ./cmd/awl
 ```
 
-Make sure the Go binary installation directory (`GOBIN`, or `$(go env GOPATH)/bin` when `GOBIN` is unset) is on `PATH`. Pin a published version with `@vX.Y.Z` instead of `@latest` if needed. Source installations may report Go module or development version metadata.
+Make sure `GOBIN`, or `$(go env GOPATH)/bin` when `GOBIN` is unset, is on `PATH`. Version-suffixed `go install` cannot apply the replacement. Source builds may report development version metadata.
 
 ### Build from source
 
-From a checkout of this repository, using a POSIX-compatible shell:
+From a checkout, using a POSIX-compatible shell:
 
 ```sh
 mkdir -p ./bin
-go build -o ./bin/awl ./cmd/awl
+CGO_ENABLED=0 GOEXPERIMENT=simd go build -o ./bin/awl ./cmd/awl
 export PATH="$(pwd)/bin:$PATH"
 ```
 

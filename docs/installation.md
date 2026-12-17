@@ -36,15 +36,18 @@ Archives use the naming scheme `awl_VERSION_OS_ARCH.tar.gz` or `awl_VERSION_wind
 
 ## Install using Go
 
-If Go 1.27.5 or later is already installed:
+With Go 1.27.5 or later, install from a checkout to honor the pinned dependency replacement:
 
 ```sh
-go install github.com/giacomobartoloni/awl/cmd/awl@latest
+git clone https://github.com/giacomobartoloni/awl.git
+cd awl
+# Optionally check out a published tag
+CGO_ENABLED=0 GOEXPERIMENT=simd go install ./cmd/awl
 ```
 
-Make sure the Go binary installation directory (usually `$(go env GOPATH)/bin`) is on `PATH`. To pin a specific published release, replace `@latest` with `@vX.Y.Z`.
+Make sure `GOBIN`, or `$(go env GOPATH)/bin` when `GOBIN` is unset, is on `PATH`. Version-suffixed `go install` cannot apply the module's replacement directives.
 
-Go source installations do **not** use GoReleaser's version injection; `awl --version` may therefore report Go build metadata or a development identifier.
+Source installations do not use GoReleaser's version injection. `awl --version` may report development or VCS metadata.
 
 ## Release process (maintainers)
 
