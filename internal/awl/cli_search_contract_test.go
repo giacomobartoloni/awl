@@ -113,3 +113,29 @@ func TestCLIContractSearchLiteralPathsMovesAndFlagValues(t *testing.T) {
 		t.Fatalf("flag-like literal changed error mode: exit=%d output=%q stderr=%q", code, out, stderr)
 	}
 }
+
+func TestCLIContractSearchSectionsOptIn(t *testing.T) {
+	c := fixture(t)
+	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+	c.mustCall(t, []byte("# Parent\n## A\nneedle\ncontext\nneedle\n## B\nneedle"), "create", "Notes/a.md", "--json")
+	before := mustListCLI(t, c, "ls", "--json")
+	line := mustSearchCLI(t, c, "--query", "needle", "--limit", "1")
+	section := mustSearchCLI(t, c, "--query", "needle", "--limit", "1", "--sections")
+	if line.Unit != "" || line.MatchingSections != nil || line.Matches[0].Section != nil {
+		t.Fatalf("default contract changed: %+v", line)
+	}
+	if section.Unit != "section" || section.MatchingSections == nil || *section.MatchingSections != 2 || section.MatchingLines != 3 || !section.Truncated || section.Revision != before.Revision {
+		t.Fatalf("unexpected section response: %+v", section)
+	}
+	hit := section.Matches[0]
+	if hit.Line != 3 || hit.Section == nil || hit.Section.StartLine != 2 || hit.Section.EndLine != 5 || hit.Excerpt != "## A\nneedle\ncontext\nneedle\n" {
+		t.Fatalf("wrong source passage: %+v", hit)
+	}
+	empty := mustSearchCLI(t, c, "--query", "absent", "--sections")
+	if empty.MatchingSections == nil || *empty.MatchingSections != 0 || empty.MatchingLines != 0 || empty.Truncated || len(empty.Matches) != 0 {
+		t.Fatalf("bad empty response: %+v", empty)
+	}
+	if after := mustListCLI(t, c, "ls", "--json"); !reflect.DeepEqual(before, after) {
+		t.Fatal("section search changed managed state")
+	}
+}

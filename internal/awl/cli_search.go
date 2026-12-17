@@ -17,8 +17,9 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	})
 	directory := fs.String("directory", "", "project-relative directory")
 	limit := fs.Int("limit", 20, "maximum returned matches")
+	sections := fs.Bool("sections", false, "return heading-aware source passages")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100 and --json"))
+		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -32,7 +33,7 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if err != nil {
 		return c.emitError(err)
 	}
-	response, err := searchDocuments(p, prefix, terms, *limit)
+	response, err := searchDocuments(p, prefix, terms, *limit, *sections)
 	if err != nil {
 		return c.emitError(err)
 	}
@@ -42,7 +43,22 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nmatching_lines: %d\ntruncated: %t\n", response.Project, response.Revision, response.MatchingLines, response.Truncated); err != nil {
 		return 4
 	}
+	if response.MatchingSections != nil {
+		if _, err := fmt.Fprintf(c.stdout, "unit: section\nmatching_sections: %d\n", *response.MatchingSections); err != nil {
+			return 4
+		}
+	}
 	for _, hit := range response.Matches {
+		if hit.Section != nil {
+			if _, err := fmt.Fprintf(c.stdout, "section: %d-%d excerpt: %d-%d\n", hit.Section.StartLine, hit.Section.EndLine, hit.Section.ExcerptStartLine, hit.Section.ExcerptEndLine); err != nil {
+				return 4
+			}
+			for _, heading := range hit.Section.Headings {
+				if _, err := fmt.Fprintf(c.stdout, "  heading: %d level=%d truncated=%t %q\n", heading.Line, heading.Level, heading.Truncated, heading.Title); err != nil {
+					return 4
+				}
+			}
+		}
 		if _, err := fmt.Fprintf(c.stdout, "%q:%d (terms=%d, excerpt_start_byte=%d, excerpt_truncated=%t) %q\n", hit.Path, hit.Line, hit.MatchedTerms, hit.ExcerptStartByte, hit.ExcerptTruncated, hit.Excerpt); err != nil {
 			return 4
 		}
