@@ -79,7 +79,7 @@ The module uses a pinned dependency replacement. With Go 1.27.5 or later, build 
 git clone https://github.com/giacomobartoloni/awl.git
 cd awl
 # Optionally check out a published tag, for example after release:
-# git checkout v0.6.0
+# git checkout v0.6.1
 CGO_ENABLED=0 GOEXPERIMENT=simd go install ./cmd/awl
 ```
 
@@ -312,6 +312,8 @@ Ordinary literal search matches case-insensitive substrings and does not require
 
 In an interactive terminal, `awl index --refresh` shows document progress on stderr. With `--semantic`, it also reports model verification, downloads (bytes received and percentage when the size is known), passage extraction and embedding. Longer operations show an estimated time remaining when the total is known. With `--json`, progress stays on interactive stderr and stdout carries only the JSON response. Redirect stderr or set `TERM=dumb` to disable progress.
 
-GoMLX may report a retry with concrete input shapes on the first batch. Check the final `semantic_status` for the outcome. If managed Markdown changes during embedding, AWL rejects the outdated result with `INDEX_STALE`. Rerun `awl index --refresh --semantic` once writes finish.
+AWL uses concrete input shapes from the first Granite batch to avoid the GoMLX dynamic compilation retry. Existing v0.6.0 indexes remain compatible. See the [v0.6.1 release notes](docs/releases/v0.6.1.md).
+
+Check the final `semantic_status` for the outcome. If managed Markdown changes during embedding, AWL rejects the outdated result with `INDEX_STALE`. Rerun `awl index --refresh --semantic` once writes finish.
 
 Semantic retrieval uses IBM Granite Embedding 97M Multilingual R2 at a pinned revision. On the first explicit semantic or hybrid operation, AWL downloads the ten manifest-listed files into its model cache if that exact snapshot is not already present. By default, the cache root is the platform user cache directory followed by `awl/models`. Set `models.cacheDir` in the AWL user configuration file to choose a different root. The cache is reused across projects and works offline once complete. Set HF_HUB_OFFLINE=1 to prevent network access. AWL verifies every artifact before loading it. Lexical commands never download a model. Semantic and hybrid search require one query of at most 256 UTF-8 bytes. They do not refresh during search, expand the query, truncate input, or fall back to lexical retrieval. Hybrid applies the same FTS phrase behavior described above and fuses its result list with semantic retrieval. See the [model provisioning design](docs/design/2026-12-16-lazy-granite-model-provisioning.md) and [semantic retrieval design](docs/design/2026-12-15-semantic-retrieval-integration.md) for cache, profile identity, bounds, and verification details.

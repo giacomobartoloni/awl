@@ -133,6 +133,8 @@ models:
 ```
 
 
+Starting with v0.6.1, refresh and model download progress appears on interactive stderr even with `--json`. Parse stdout separately and check the exit code. Redirect stderr or set `TERM=dumb` to disable progress. If a refresh reports `INDEX_STALE` because managed Markdown changed during embedding, wait for writes to finish before retrying the authorized refresh.
+
 AWL does not download the model for lexical commands. Only an explicit semantic index, semantic search, or hybrid search command can cause network access. The download has a 30-minute cancellable operation timeout, sends no HF_TOKEN credential, and verifies all manifest SHA-256 values before loading the model. Set HF_HUB_OFFLINE=1 to prevent a cache-miss download. A complete valid cached snapshot remains usable offline. If the model is missing or incomplete while offline, AWL reports SEMANTIC_MODEL_UNAVAILABLE. A corrupt cached artifact fails the same verification and is left in place for explicit repair.
 
     # From the intended initialized source Git worktree
