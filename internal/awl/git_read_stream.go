@@ -108,12 +108,15 @@ func readBatchBlob(in io.Writer, out *bufio.Reader, oid string, maxBytes int) ([
 
 // Index construction consumes one source at a time. Unlike interactive
 // scanning, the total number and size of documents are not output budgets.
-func scanIndexBlobs(ctx context.Context, p project, blobs []documentBlob, visit func(path, body string) error) error {
+func scanIndexBlobs(ctx context.Context, label string, p project, blobs []documentBlob, visit func(path, body string) error) error {
 	if len(blobs) == 0 {
 		return searchScanError(ctx, ctx.Err())
 	}
+	bar := newProgress(ctx, label, int64(len(blobs)), false)
+	bar.update(0)
+	defer bar.finish()
 	err := readGitStream(ctx, p.GitDir, []string{"cat-file", "--batch"}, func(in io.Writer, out *bufio.Reader) error {
-		for _, blob := range blobs {
+		for i, blob := range blobs {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -130,6 +133,7 @@ func scanIndexBlobs(ctx context.Context, p project, blobs []documentBlob, visit 
 			if err := visit(blob.path, string(raw)); err != nil {
 				return err
 			}
+			bar.update(int64(i + 1))
 		}
 		return nil
 	})

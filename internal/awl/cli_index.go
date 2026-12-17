@@ -1,6 +1,7 @@
 package awl
 
 import (
+	"context"
 	"flag"
 	"fmt"
 )
@@ -28,6 +29,7 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 	if *semantic {
 		ctx, cancel := semanticOperationContext(semanticModelProvisionTimeout)
 		defer cancel()
+		ctx = c.withProgress(ctx)
 		model, err := openGraniteSemanticModel(ctx)
 		if err != nil {
 			return c.emitError(err)
@@ -37,7 +39,7 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 				fmt.Fprintf(c.stderr, "close Granite model: %v\n", err)
 			}
 		}()
-		lexical, err := inspectSearchIndex(p, true, *rebuild)
+		lexical, err := inspectSearchIndex(ctx, p, true, *rebuild)
 		if err != nil {
 			return c.emitError(err)
 		}
@@ -57,7 +59,7 @@ func (c *cli) commandIndex(fs *flag.FlagSet, args []string) int {
 		}
 		return 0
 	}
-	status, err := inspectSearchIndex(p, *refresh, *rebuild)
+	status, err := inspectSearchIndex(c.withProgress(context.Background()), p, *refresh, *rebuild)
 	if err != nil {
 		return c.emitError(err)
 	}

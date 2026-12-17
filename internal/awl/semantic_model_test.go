@@ -68,10 +68,16 @@ func TestDownloadPinnedSemanticModelFetchesAndReusesVerifiedCache(t *testing.T) 
 	t.Setenv("HF_HUB_OFFLINE", "0")
 
 	artifacts := []semanticModelArtifact{{Path: "weights.bin", SHA256: expectedHash}}
-	snapshotDir, err := downloadPinnedSemanticModelToCache(context.Background(), cacheRoot, "test/model", revision, artifacts)
+	var progress bytes.Buffer
+	ctx := context.WithValue(context.Background(), progressKey{}, &progress)
+	snapshotDir, err := downloadPinnedSemanticModelToCache(ctx, cacheRoot, "test/model", revision, artifacts)
 	if err != nil {
 		t.Fatalf("download synthetic pinned model: %v", err)
 	}
+	if !strings.Contains(progress.String(), "Downloading 1/1 weights.bin") || !strings.Contains(progress.String(), "100% 26 B/26 B") {
+		t.Fatalf("download progress: %q", progress.String())
+	}
+	progress.Reset()
 	artifactPath := filepath.Join(snapshotDir, "weights.bin")
 	got, err := os.ReadFile(artifactPath)
 	if err != nil || string(got) != string(payload) {
@@ -79,7 +85,10 @@ func TestDownloadPinnedSemanticModelFetchesAndReusesVerifiedCache(t *testing.T) 
 	}
 
 	t.Setenv("HF_HUB_OFFLINE", "1")
-	reusedDir, err := downloadPinnedSemanticModelToCache(context.Background(), cacheRoot, "test/model", revision, artifacts)
+	reusedDir, err := downloadPinnedSemanticModelToCache(ctx, cacheRoot, "test/model", revision, artifacts)
+	if progress.Len() != 0 {
+		t.Fatalf("unexpected download on cache hit: %q", progress.String())
+	}
 	if err != nil || reusedDir != snapshotDir {
 		t.Fatalf("complete model cache was not reused offline: dir=%q err=%v", reusedDir, err)
 	}

@@ -209,12 +209,15 @@ func captureIndexSnapshot(ctx context.Context, p project) (indexStatus, []docume
 	return indexStatus{Status: "missing", Project: p.Slug, Revision: revision, Fingerprint: documentFingerprint(blobs)}, blobs, nil
 }
 
-func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
+func inspectSearchIndex(parent context.Context, p project, refresh, rebuild bool) (indexStatus, error) {
 	timeout := localGitTimeout
 	if refresh {
 		timeout = indexRefreshTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	if refresh {
+		progressMessage(ctx, "Checking lexical index...")
+	}
 	defer cancel()
 	revision, err := headCommit(p)
 	if err != nil {

@@ -130,7 +130,7 @@ func semanticFixtureEmbedder(ctx context.Context, passages []string) ([][]float3
 
 func buildLexicalIndex(t *testing.T, p project) indexStatus {
 	t.Helper()
-	status, err := inspectSearchIndex(p, true, false)
+	status, err := inspectSearchIndex(context.Background(), p, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestSemanticProfileFreshnessAndProvenanceGuards(t *testing.T) {
 	if rebuilt, err := refreshSemanticIndex(context.Background(), p, profile, semanticFixtureEmbedder, false); err != nil || rebuilt.Status != "current" {
 		t.Fatalf("semantic refresh against a stale FTS checkpoint failed: %+v err=%v", rebuilt, err)
 	}
-	ftsStatus, err := inspectSearchIndex(p, false, false)
+	ftsStatus, err := inspectSearchIndex(context.Background(), p, false, false)
 	if err != nil || ftsStatus.Status != "stale" {
 		t.Fatalf("semantic refresh unexpectedly changed FTS freshness: %+v err=%v", ftsStatus, err)
 	}

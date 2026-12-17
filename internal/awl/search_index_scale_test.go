@@ -53,7 +53,7 @@ func scaleFixture(t *testing.T, body string, count int) (project, string) {
 func TestFTS5IndexBeyondLegacyCardinality(t *testing.T) {
 	// 4096 * 16 + 1 = 65537 sections across 4097 documents.
 	p, _ := scaleFixture(t, strings.Repeat("# Archive\nbody\n", 16), 4096)
-	built, err := inspectSearchIndex(p, true, false)
+	built, err := inspectSearchIndex(context.Background(), p, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestFTS5IndexBeyondLegacyCardinality(t *testing.T) {
 	if err != nil || len(got.Matches) != 1 || got.Matches[0].Path != "z-final.md" {
 		t.Fatalf("late document not retrieved: %+v err=%v", got, err)
 	}
-	status, err := inspectSearchIndex(p, false, false)
+	status, err := inspectSearchIndex(context.Background(), p, false, false)
 	if err != nil || status.Status != "current" || status.Sections != built.Sections {
 		t.Fatalf("large index status: %+v err=%v", status, err)
 	}
@@ -84,7 +84,7 @@ func TestIndexBatchBeyondLegacyByteBudget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	count := 0
-	err := scanIndexBlobs(ctx, p, blobs, func(_ string, raw string) error {
+	err := scanIndexBlobs(ctx, "Indexing documents", p, blobs, func(_ string, raw string) error {
 		if raw != body {
 			return fmt.Errorf("batch reader changed source bytes")
 		}
@@ -98,7 +98,7 @@ func TestIndexBatchBeyondLegacyByteBudget(t *testing.T) {
 
 func TestIndexSnapshotFastPath(t *testing.T) {
 	p, oid := scaleFixture(t, "# Archive\nbody\n", 2)
-	built, err := inspectSearchIndex(p, true, false)
+	built, err := inspectSearchIndex(context.Background(), p, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
