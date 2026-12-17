@@ -49,3 +49,5 @@ If doctor reports `MANAGED_REPO_MISSING` for an initialized project, do not boot
 - [YAML metadata](references/metadata.md): pointers, typed JSON, atomic sets and supported sequences.
 
 Prefer installed CLI help when behavior differs from reference examples.
+
+For experimental indexed token/phrase retrieval, inspect `awl index --json`, explicitly refresh with `awl index --refresh --json` when needed, then use `awl search --query TEXT --fts5 [--related] [--context-bytes N] --json`. A section preview is not a literal anchor; an FTS5 score is not authority. Preserve the existing literal mode for exact substrings and do not silently substitute it on stale-index errors.

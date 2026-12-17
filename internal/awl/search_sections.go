@@ -37,6 +37,14 @@ func (r *searchRanking) addSections(ctx context.Context, path, body string, term
 }
 
 func (r *searchRanking) addMarkdownSections(ctx context.Context, path, body string, terms []*regexp.Regexp, md searchMarkdown) error {
+	return walkMarkdownSections(ctx, body, md, func(start, end, startLine, endLine int, headings []searchHeading) error {
+		return r.addSection(ctx, path, body[start:end], startLine, endLine, headings, terms)
+	})
+}
+
+// Walk the same original, non-overlapping ranges for both retrieval engines.
+// The callback consumes heading ancestry before the next section mutates it.
+func walkMarkdownSections(ctx context.Context, body string, md searchMarkdown, visit func(start, end, startLine, endLine int, headings []searchHeading) error) error {
 	start, startLine := 0, 1
 	positions := searchSourcePosition{body: body}
 	var headings []searchHeading
@@ -53,7 +61,7 @@ func (r *searchRanking) addMarkdownSections(ctx context.Context, path, body stri
 		}
 		pos, line := positions.at(md.offset + heading.Pos())
 		if pos > start {
-			if err := r.addSection(ctx, path, body[start:pos], startLine, line-1, headings, terms); err != nil {
+			if err := visit(start, pos, startLine, line-1, headings); err != nil {
 				return err
 			}
 		}
@@ -73,7 +81,7 @@ func (r *searchRanking) addMarkdownSections(ctx context.Context, path, body stri
 		start, startLine = pos, line
 	}
 	if start < len(body) {
-		return r.addSection(ctx, path, body[start:], startLine, startLine+physicalLineCount(body[start:])-1, headings, terms)
+		return visit(start, len(body), startLine, startLine+physicalLineCount(body[start:])-1, headings)
 	}
 	return nil
 }

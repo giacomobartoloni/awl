@@ -25,19 +25,22 @@ type searchMatch struct {
 	ExcerptTruncated bool           `json:"excerpt_truncated"`
 	Section          *searchSection `json:"section,omitempty"`
 	Ranking          *searchSignals `json:"ranking,omitempty"`
+	BM25             *float64       `json:"bm25,omitempty"`
+	FTSAnchor        string         `json:"fts_anchor,omitempty"`
 }
 
 type searchResponse struct {
-	Status           string         `json:"status"`
-	Project          string         `json:"project"`
-	Revision         string         `json:"revision"`
-	MatchingLines    int            `json:"matching_lines"`
-	Truncated        bool           `json:"truncated"`
-	Matches          []searchMatch  `json:"matches"`
-	Unit             string         `json:"unit,omitempty"`
-	MatchingSections *int           `json:"matching_sections,omitempty"`
-	RankingMode      string         `json:"ranking_mode,omitempty"`
-	Related          *searchRelated `json:"related,omitempty"`
+	Status                   string         `json:"status"`
+	Project                  string         `json:"project"`
+	Revision                 string         `json:"revision"`
+	MatchingLines            int            `json:"matching_lines"`
+	Truncated                bool           `json:"truncated"`
+	Matches                  []searchMatch  `json:"matches"`
+	Unit                     string         `json:"unit,omitempty"`
+	MatchingSections         *int           `json:"matching_sections,omitempty"`
+	RankingMode              string         `json:"ranking_mode,omitempty"`
+	Related                  *searchRelated `json:"related,omitempty"`
+	MatchingLinesUnavailable bool           `json:"matching_lines_unavailable,omitempty"`
 }
 
 // compileSearchTerms uses Unicode simple case folding, not a user-supplied

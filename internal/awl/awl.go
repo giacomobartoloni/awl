@@ -110,7 +110,7 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return exit
 	}
 	if len(args) == 0 {
-		return c.emitError(fail("USAGE", "expected init, doctor, remote, sync, recover, ls, read, search, create, edit, move, metadata, or apply"))
+		return c.emitError(fail("USAGE", "expected init, doctor, remote, sync, recover, ls, read, search, index, create, edit, move, metadata, or apply"))
 	}
 	name, args := args[0], args[1:]
 	c.errorJSONSeen, c.errorJSON = requestedJSONErrorMode(args, name != "doctor")
@@ -136,6 +136,8 @@ func Run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return c.commandRead(fs, args)
 	case "search":
 		return c.commandSearch(fs, args)
+	case "index":
+		return c.commandIndex(fs, args)
 	case "create", "edit":
 		return c.commandMutate(name, fs, args)
 	case "move":

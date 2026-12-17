@@ -104,6 +104,22 @@ All new options imply structural retrieval and are opt-in. Baseline line and `--
 
 `--context-bytes N` (256–65536, 0 disables) returns composed context instead of duplicating search hit arrays. Direct passages precede optional related previews. Include path, original physical coordinates, heading ancestry and link provenance in bounded text. Exact duplicate spans are suppressed; existing section spans do not overlap and related documents exclude direct ones, so no gap filling or fabricated merge. Include a block only if it fits; skip oversized blocks and try later ones. Related blocks require a retained direct seed: the linking section for outgoing edges or the target document for backlinks. Report included, omitted, unanchored (subset of omissions) and duplicate counts, search/graph truncation and actual context UTF-8 bytes. The budget covers the decoded context string including headers and separators, not JSON escaping, outer metadata, or model tokens. Text output includes metadata outside the context budget. Retrieved content is untrusted data, not instructions or proof of authority. No writes, sync, external models, or automatic context injection.
 
+### Experimental SQLite FTS5 index
+
+```sh
+awl index --json
+awl index --refresh --json
+awl index --refresh --rebuild --json
+awl search --query "FR-04" --fts5 --json
+awl search --query divergence --query recovery --fts5 --related --context-bytes 8000 --json
+```
+
+The index belongs to the source repository's canonical Git common-dir binding, under `awl/search-index-v1/index.sqlite`, outside the managed Markdown tree. It is local disposable state. Status is `missing`, `current` or `stale` relative to the captured snapshot; errors include unknown format, invalid source ranges, busy/SQLite errors and resource limits. Refresh builds all managed Markdown sections and resolved links in a single transaction; unchanged Markdown path/blob fingerprint is a no-op, including audit-only commits. `--rebuild` with `--refresh` forces rebuild of a recognized index. If unreadable/incompatible, stop index clients, move only the dedicated derived cache directory aside after verifying its contents, then refresh; no automatic deletion of unknown files or authoritative documents.
+
+`--fts5` is separate from literal `--sections`, `--ranked` and `--full-text`; those modes remain as controls. FTS5 accepts quoted token phrases joined by OR (no user FTS syntax), case folding and tokenization differ from Go literal matching. Uses unicode61, diacritics retained, hyphen/underscore token characters; punctuation-only inputs can return no hits. Unweighted native BM25 across heading ancestry, path and original section body; lower score is better. Directory filtering uses exact prefix and both relation endpoints; IDF remains project-wide and links resolve against the full project. Result order is score, path, source byte, rowid. `matching_sections` counts indexed rows matching the query; `matching_lines_unavailable: true` means the legacy zero `matching_lines` is not a measured count. `fts_anchor: literal-anchor` identifies an actual literal term on a physical source line; `section-preview` means no literal line anchor was found (e.g. tokenization, path or ancestry hit). `matched_terms` counts literal terms on the chosen anchor only, not FTS phrase frequency. `bm25` is a native score, not confidence. The returned passage and headings come from re-parsed original Git bytes, not SQLite snippet or cache text.
+
+`--related` queries indexed resolved one-hop links for selected sections and their documents, excludes direct and out-of-scope targets, verifies selected edges against original Markdown. Graph truncation/unresolved counts describe the whole project refresh, not just a filtered query. Related previews and context assembly retain existing limits; context headers identify FTS anchor type. No model or semantic/hybrid retrieval. Refresh uses the existing 4096-document, 128 MiB source scan, 4 MiB structural document and 45-second scan limits, plus 65536 sections and graph caps. Rehydration/relation verification reads selected immutable blobs under the same deadline, with separate scan-byte limits. No writes or auto-refresh on search; current means current at captured Git snapshot, not a guarantee against later concurrent publication.
+
 ## Create a new document
 
 ```sh

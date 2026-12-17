@@ -11,22 +11,23 @@ const (
 )
 
 type contextResponse struct {
-	Status           string `json:"status"`
-	Project          string `json:"project"`
-	Revision         string `json:"revision"`
-	RankingMode      string `json:"ranking_mode"`
-	MatchingLines    int    `json:"matching_lines"`
-	MatchingSections int    `json:"matching_sections"`
-	SearchTruncated  bool   `json:"search_truncated"`
-	RelatedTruncated bool   `json:"related_truncated"`
-	UnresolvedLinks  int    `json:"unresolved_links"`
-	ContextBudget    int    `json:"context_budget_bytes"`
-	ContextBytes     int    `json:"context_bytes"`
-	Included         int    `json:"included_items"`
-	Omitted          int    `json:"omitted_items"`
-	Unanchored       int    `json:"unanchored_items"`
-	Duplicates       int    `json:"duplicate_items"`
-	Context          string `json:"context"`
+	Status                   string `json:"status"`
+	Project                  string `json:"project"`
+	Revision                 string `json:"revision"`
+	RankingMode              string `json:"ranking_mode"`
+	MatchingLines            int    `json:"matching_lines"`
+	MatchingLinesUnavailable bool   `json:"matching_lines_unavailable,omitempty"`
+	MatchingSections         int    `json:"matching_sections"`
+	SearchTruncated          bool   `json:"search_truncated"`
+	RelatedTruncated         bool   `json:"related_truncated"`
+	UnresolvedLinks          int    `json:"unresolved_links"`
+	ContextBudget            int    `json:"context_budget_bytes"`
+	ContextBytes             int    `json:"context_bytes"`
+	Included                 int    `json:"included_items"`
+	Omitted                  int    `json:"omitted_items"`
+	Unanchored               int    `json:"unanchored_items"`
+	Duplicates               int    `json:"duplicate_items"`
+	Context                  string `json:"context"`
 }
 
 type evidenceSpan struct {
@@ -42,7 +43,7 @@ func assembleSearchContext(response searchResponse, budget int) contextResponse 
 	out := contextResponse{
 		Status: response.Status, Project: response.Project, Revision: response.Revision,
 		RankingMode: response.RankingMode, MatchingLines: response.MatchingLines,
-		SearchTruncated: response.Truncated, ContextBudget: budget,
+		SearchTruncated: response.Truncated, ContextBudget: budget, MatchingLinesUnavailable: response.MatchingLinesUnavailable,
 	}
 	if response.MatchingSections != nil {
 		out.MatchingSections = *response.MatchingSections
@@ -75,7 +76,11 @@ func assembleSearchContext(response searchResponse, budget int) contextResponse 
 				fmt.Fprintf(&headingText, "heading line=%d level=%d truncated=%t %q\n", heading.Line, heading.Level, heading.Truncated, heading.Title)
 			}
 		}
-		header := fmt.Sprintf("--- direct path=%q lines=%d-%d start_byte=%d anchor=%d excerpt_truncated=%t\n", hit.Path, start, end, hit.ExcerptStartByte, hit.Line, hit.ExcerptTruncated)
+		kind := "direct"
+		if hit.FTSAnchor != "" {
+			kind = "fts5-" + hit.FTSAnchor
+		}
+		header := fmt.Sprintf("--- %s path=%q lines=%d-%d start_byte=%d anchor=%d excerpt_truncated=%t\n", kind, hit.Path, start, end, hit.ExcerptStartByte, hit.Line, hit.ExcerptTruncated)
 		span := evidenceSpan{path: hit.Path, start: start, end: end, offset: hit.ExcerptStartByte, excerpt: hit.Excerpt}
 		if add(span, header+headingText.String()+hit.Excerpt+"\n\n") {
 			includedSections[hit.Path] = append(includedSections[hit.Path], [2]int{sectionStart, sectionEnd})

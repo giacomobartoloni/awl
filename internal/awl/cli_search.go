@@ -8,7 +8,7 @@ import (
 func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable response")
 	var queries []string
-	fs.Func("query", "literal search term (repeatable)", func(value string) error {
+	fs.Func("query", "search term (repeatable; token phrase with --fts5)", func(value string) error {
 		if len(queries) >= maxSearchQueries {
 			return fail("USAGE", "too many search terms")
 		}
@@ -21,9 +21,10 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	ranked := fs.Bool("ranked", false, "rank structural passages with multiple lexical signals")
 	fullText := fs.Bool("full-text", false, "add corpus-aware literal frequency ranking")
 	related := fs.Bool("related", false, "include explicit one-hop related documents")
+	fts := fs.Bool("fts5", false, "search token phrases using SQLite FTS5")
 	contextBytes := fs.Int("context-bytes", 0, "compose evidence within a UTF-8 byte budget")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
-		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --related, --context-bytes 256-65536 and --json"))
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *fts && (*sections || *ranked || *fullText) || *limit < 1 || *limit > maxSearchResults || *contextBytes != 0 && (*contextBytes < minContextBytes || *contextBytes > maxContextBytes) {
+		return c.emitError(fail("USAGE", "search requires --query TEXT, optional repeated --query, --directory, --limit 1-100, --sections, --ranked, --full-text, --fts5, --related, --context-bytes 256-65536 and --json"))
 	}
 	terms, err := compileSearchTerms(queries)
 	if err != nil {
@@ -38,7 +39,9 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		return c.emitError(err)
 	}
 	var response searchResponse
-	if *ranked || *fullText || *related || *contextBytes > 0 {
+	if *fts {
+		response, err = persistentFTSSearch(p, prefix, queries, terms, *limit, *related)
+	} else if *ranked || *fullText || *related || *contextBytes > 0 {
 		response, err = rankedSearch(p, prefix, terms, *limit, *fullText, *related)
 	} else {
 		response, err = searchDocuments(p, prefix, terms, *limit, *sections)
@@ -59,7 +62,11 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 	if c.jsonOut {
 		return c.encode(response)
 	}
-	if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nmatching_lines: %d\ntruncated: %t\n", response.Project, response.Revision, response.MatchingLines, response.Truncated); err != nil {
+	lineCount := fmt.Sprint(response.MatchingLines)
+	if response.MatchingLinesUnavailable {
+		lineCount = "unavailable"
+	}
+	if _, err := fmt.Fprintf(c.stdout, "project: %q\nrevision: %s\nmatching_lines: %s\ntruncated: %t\n", response.Project, response.Revision, lineCount, response.Truncated); err != nil {
 		return 4
 	}
 	if response.MatchingSections != nil {
@@ -73,6 +80,11 @@ func (c *cli) commandSearch(fs *flag.FlagSet, args []string) int {
 		}
 	}
 	for _, hit := range response.Matches {
+		if hit.BM25 != nil {
+			if _, err := fmt.Fprintf(c.stdout, "bm25: %.9g anchor=%s\n", *hit.BM25, hit.FTSAnchor); err != nil {
+				return 4
+			}
+		}
 		if hit.Ranking != nil {
 			if _, err := fmt.Fprintf(c.stdout, "signals: whole=%d heading=%d path=%d corpus=%.6f\n", hit.Ranking.WholeTerms, hit.Ranking.HeadingTerms, hit.Ranking.PathTerms, hit.Ranking.CorpusScore); err != nil {
 				return 4
