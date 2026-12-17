@@ -4,8 +4,9 @@ import (
 	"context"
 	"net/url"
 	"path"
-	"regexp"
 	"strings"
+
+	"github.com/yuin/goldmark/v2/ast"
 )
 
 const (
@@ -13,8 +14,6 @@ const (
 	maxGraphLinksPerDoc = 64
 	maxRelatedDocuments = 6
 )
-
-var markdownSearchLink = regexp.MustCompile(`\[\[([^\]\r\n]{1,512})\]\]|\[[^\]\r\n]{0,512}\]\(([^)\s]{1,512})\)`)
 
 type searchEdge struct {
 	from, to  string
@@ -57,70 +56,67 @@ func newSearchGraph(blobs []documentBlob) *searchGraph {
 	return g
 }
 
-// Links are a deliberately conservative discovery hint, not a CommonMark
-// parser or proof of a semantic relationship. Never open external targets.
+// Goldmark identifies links and their source positions. Resolution remains
+// AWL policy over the scoped Git blob map; it never fetches a URL.
 func (g *searchGraph) add(ctx context.Context, source, body string) error {
+	md, err := parseSearchMarkdown(ctx, body)
+	if err != nil {
+		return err
+	}
+	return g.addMarkdown(ctx, source, body, md)
+}
+
+func (g *searchGraph) addMarkdown(ctx context.Context, source, body string, md searchMarkdown) error {
 	if len(g.edges) >= maxGraphEdges {
 		g.truncated = true
 		return nil
 	}
-	frontmatterEnd, err := searchFrontmatterEnd(ctx, body)
-	if err != nil {
-		return err
-	}
-	var fence byte
-	var fenceLen, seen int
-	for pos, line := 0, 1; pos < len(body); line++ {
+	positions := searchSourcePosition{body: body}
+	seen := 0
+	return ast.Walk(md.root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if err := ctx.Err(); err != nil {
-			return searchScanError(ctx, err)
+			return ast.WalkStop, searchScanError(ctx, err)
 		}
-		text, next := physicalLine(body, pos)
-		inFrontmatter := pos < frontmatterEnd
-		pos = next
-		if inFrontmatter {
-			continue
+		if !entering {
+			return ast.WalkContinue, nil
 		}
-		marker, length, suffix := fenceMarker(text)
-		if fence != 0 {
-			if marker == fence && length >= fenceLen && strings.Trim(suffix, " \t") == "" {
-				fence, fenceLen = 0, 0
+		var target string
+		var wiki bool
+		switch n := node.(type) {
+		case *ast.Image:
+			return ast.WalkSkipChildren, nil
+		case *ast.Link:
+			target = n.Destination.Value(md.source)
+		case *searchWikiLink:
+			if n.embed {
+				return ast.WalkSkipChildren, nil
 			}
-			continue
+			target, wiki = n.target, true
+		default:
+			return ast.WalkContinue, nil
 		}
-		if length >= 3 && (marker != '`' || !strings.ContainsRune(suffix, '`')) {
-			fence, fenceLen = marker, length
-			continue
+		if seen == maxGraphLinksPerDoc || len(g.edges) == maxGraphEdges {
+			g.truncated = true
+			return ast.WalkStop, nil
 		}
-		if _, ok := headingIndent(text); !ok || strings.ContainsRune(text, '`') {
-			continue
+		seen++
+		pos := node.Pos()
+		if pos < 0 || pos >= len(md.source) || md.source[pos] != '[' {
+			g.unresolved++
+			return ast.WalkSkipChildren, nil
 		}
-		for _, match := range markdownSearchLink.FindAllStringSubmatchIndex(text, maxGraphLinksPerDoc-seen+1) {
-			if seen == maxGraphLinksPerDoc || len(g.edges) == maxGraphEdges {
-				g.truncated = true
-				return nil
-			}
-			seen++
-			if match[0] > 0 && (text[match[0]-1] == '!' || text[match[0]-1] == '\\') {
-				continue
-			}
-			wiki := match[2] >= 0
-			target := ""
-			if wiki {
-				target = text[match[2]:match[3]]
-			} else {
-				target = text[match[4]:match[5]]
-			}
-			resolved := g.resolve(source, target, wiki)
-			if resolved == "" {
-				g.unresolved++
-				continue
-			}
-			if source != resolved {
-				g.edges = append(g.edges, searchEdge{from: source, to: resolved, line: line, startByte: match[0] + 1})
-			}
+		resolved := g.resolve(source, target, wiki)
+		if resolved == "" {
+			g.unresolved++
+			return ast.WalkSkipChildren, nil
 		}
-	}
-	return nil
+		if source != resolved {
+			offset := md.offset + pos
+			start, line := positions.at(offset)
+			g.edges = append(g.edges, searchEdge{from: source, to: resolved, line: line, startByte: offset - start + 1})
+		}
+		return ast.WalkSkipChildren, nil
+	})
 }
 
 func (g *searchGraph) resolve(source, target string, wiki bool) string {
