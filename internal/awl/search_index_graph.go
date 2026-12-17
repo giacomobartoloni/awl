@@ -3,7 +3,6 @@ package awl
 import (
 	"context"
 	"database/sql"
-	"sort"
 	"strings"
 )
 
@@ -18,22 +17,60 @@ CREATE INDEX links_outgoing ON links(source_path, source_line);
 CREATE INDEX links_incoming ON links(target_path);
 `
 
-func writeIndexedLinks(ctx context.Context, tx *sql.Tx, graph *searchGraph) error {
-	stmt, err := tx.PrepareContext(ctx, "INSERT INTO links(source_path,source_line,source_byte,target_path) VALUES(?,?,?,?)")
+// Read ordered edges for one seed and direction. Keep only the selected
+// distinct documents, not every incident edge or a second in-memory graph.
+func selectIndexedEdges(ctx context.Context, tx *sql.Tx, g *searchGraph, result *searchRelated, seen map[string]bool, hit searchMatch, outgoing bool) (bool, error) {
+	const columns = "SELECT source_path,source_line,source_byte,target_path FROM links"
+	const order = " ORDER BY source_path,source_line,source_byte,target_path"
+	query := columns + " WHERE target_path=?" + order
+	args := []any{hit.Path}
+	direction := "backlink"
+	if outgoing {
+		query = columns + " WHERE source_path=? AND source_line BETWEEN ? AND ?" + order
+		args = []any{hit.Path, hit.Section.StartLine, hit.Section.EndLine}
+		direction = "outgoing"
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return err
+		return false, err
 	}
-	defer stmt.Close()
-	for _, edge := range graph.edges {
-		if _, err := stmt.ExecContext(ctx, edge.from, edge.line, edge.startByte, edge.to); err != nil {
-			return err
+	defer rows.Close()
+	for rows.Next() {
+		var edge searchEdge
+		if err := rows.Scan(&edge.from, &edge.line, &edge.startByte, &edge.to); err != nil {
+			return false, err
 		}
+		if _, ok := g.blobs[edge.from]; !ok {
+			continue
+		}
+		if _, ok := g.blobs[edge.to]; !ok {
+			continue
+		}
+		if edge.line < 1 || edge.startByte < 1 {
+			return false, fail("INDEX_INVALID", "indexed link has invalid source coordinates")
+		}
+		target := edge.from
+		if outgoing {
+			target = edge.to
+		}
+		if seen[target] {
+			continue
+		}
+		if len(result.Items) == maxRelatedDocuments {
+			result.Truncated = true
+			return true, nil
+		}
+		seen[target] = true
+		result.Items = append(result.Items, relatedEvidence{
+			Path: target, Direction: direction,
+			LinkSource: edge.from, LinkLine: edge.line, LinkStartByte: edge.startByte, LinkTarget: edge.to,
+		})
 	}
-	return nil
+	return false, rows.Err()
 }
 
-// Query only edges incident to retained seeds. Resolve all targets at refresh
-// against the full project, then apply directory eligibility to both endpoints.
+// Resolve against the whole project at refresh and verification time. Filter
+// both endpoints at query time and preserve direct-seed/outgoing-first order.
 func indexedRelated(ctx context.Context, tx *sql.Tx, p project, blobs []documentBlob, prefix string, hits []searchMatch, status indexStatus) (*searchRelated, error) {
 	scoped := make([]documentBlob, 0, len(blobs))
 	for _, blob := range blobs {
@@ -42,69 +79,36 @@ func indexedRelated(ctx context.Context, tx *sql.Tx, p project, blobs []document
 		}
 	}
 	g := newSearchGraph(scoped)
-	g.truncated, g.unresolved = status.GraphTruncated, status.UnresolvedLinks
-	seen := map[searchEdge]bool{}
-	const query = `SELECT source_path,source_line,source_byte,target_path FROM links
-		WHERE (source_path=? AND source_line BETWEEN ? AND ?) OR target_path=?
-		ORDER BY source_path,source_line,source_byte,target_path LIMIT 8193`
+	result := &searchRelated{Items: []relatedEvidence{}, Truncated: status.GraphTruncated, Unresolved: status.UnresolvedLinks}
+	seen := map[string]bool{}
 	for _, hit := range hits {
-		rows, err := tx.QueryContext(ctx, query, hit.Path, hit.Section.StartLine, hit.Section.EndLine, hit.Path)
+		seen[hit.Path] = true
+	}
+	for _, hit := range hits {
+		done, err := selectIndexedEdges(ctx, tx, g, result, seen, hit, true)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var edge searchEdge
-			if err := rows.Scan(&edge.from, &edge.line, &edge.startByte, &edge.to); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if _, ok := g.blobs[edge.from]; !ok {
-				continue
-			}
-			if _, ok := g.blobs[edge.to]; !ok {
-				continue
-			}
-			if edge.line < 1 || edge.startByte < 1 {
-				rows.Close()
-				return nil, fail("INDEX_INVALID", "indexed link has invalid source coordinates")
-			}
-			if seen[edge] {
-				continue
-			}
-			if len(g.edges) >= maxGraphEdges {
-				rows.Close()
-				return nil, fail("INDEX_INVALID", "indexed link count exceeds graph bound")
-			}
-			seen[edge] = true
-			g.edges = append(g.edges, edge)
+		if done {
+			break
 		}
-		err = rows.Err()
-		rows.Close()
+		done, err = selectIndexedEdges(ctx, tx, g, result, seen, hit, false)
 		if err != nil {
 			return nil, err
+		}
+		if done {
+			break
 		}
 	}
-	sort.Slice(g.edges, func(i, j int) bool {
-		a, b := g.edges[i], g.edges[j]
-		if a.from != b.from {
-			return a.from < b.from
-		}
-		if a.line != b.line {
-			return a.line < b.line
-		}
-		if a.startByte != b.startByte {
-			return a.startByte < b.startByte
-		}
-		return a.to < b.to
-	})
-	// Validate the selected relations against original source markup, not
-	// just coordinates in a disposable database. Resolve against full project
-	// paths to preserve refresh-time ambiguity semantics.
-	related := g.selectRelated(hits)
+
+	// Verify only the selected edges against original Markdown. Walking their
+	// sources without legacy caps also validates late links in large documents.
 	verify := newSearchGraph(blobs)
 	sources := map[string]bool{}
-	for _, item := range related.Items {
+	wanted := map[searchEdge]bool{}
+	for _, item := range result.Items {
 		sources[item.LinkSource] = true
+		wanted[searchEdge{from: item.LinkSource, to: item.LinkTarget, line: item.LinkLine, startByte: item.LinkStartByte}] = true
 	}
 	sourceBlobs := make([]documentBlob, 0, len(sources))
 	for _, blob := range blobs {
@@ -113,19 +117,19 @@ func indexedRelated(ctx context.Context, tx *sql.Tx, p project, blobs []document
 		}
 	}
 	if err := scanSearchBlobs(ctx, p, sourceBlobs, func(path, body string) error {
-		return verify.add(ctx, path, body)
+		md, err := parseSearchMarkdown(ctx, body)
+		if err != nil {
+			return err
+		}
+		return verify.walkMarkdownEdges(ctx, path, body, md, false, func(edge searchEdge) error {
+			delete(wanted, edge)
+			return nil
+		})
 	}); err != nil {
 		return nil, err
 	}
-	verified := map[searchEdge]bool{}
-	for _, edge := range verify.edges {
-		verified[edge] = true
+	if len(wanted) != 0 {
+		return nil, fail("INDEX_INVALID", "indexed link does not match original Markdown")
 	}
-	for _, item := range related.Items {
-		edge := searchEdge{from: item.LinkSource, to: item.LinkTarget, line: item.LinkLine, startByte: item.LinkStartByte}
-		if !verified[edge] {
-			return nil, fail("INDEX_INVALID", "indexed link does not match original Markdown")
-		}
-	}
-	return g.expand(ctx, p, hits)
+	return g.fillRelated(ctx, p, result)
 }

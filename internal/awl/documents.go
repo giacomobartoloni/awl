@@ -1,8 +1,10 @@
 package awl
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -50,38 +52,52 @@ type documentBlob struct {
 }
 
 // listDocumentBlobs shares the managed-document scope between listing and search.
-func listDocumentBlobs(ctx context.Context, p project, revision, prefix string) ([]documentBlob, error) {
-	out, err := gitContext(ctx, p.GitDir, localInspectionEnv(), nil, "ls-tree", "-r", "-z", revision)
-	if err != nil {
-		return nil, err
+func listDocumentBlobs(ctx context.Context, p project, revision, prefix string, paths ...string) ([]documentBlob, error) {
+	args := []string{"--literal-pathspecs", "ls-tree", "-r", "-z", revision}
+	if len(paths) > 0 {
+		args = append(args, "--")
+		args = append(args, paths...)
 	}
 	blobs := []documentBlob{}
-	for _, record := range bytes.Split(out, []byte{0}) {
-		if len(record) == 0 {
-			continue
+	err := readGitStream(ctx, p.GitDir, args, func(_ io.Writer, out *bufio.Reader) error {
+		for {
+			record, err := out.ReadSlice(0)
+			if err == io.EOF && len(record) == 0 {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			record = record[:len(record)-1]
+			if len(record) == 0 {
+				return fail("MANAGED_REPO_CORRUPT", "empty Git tree entry")
+			}
+			separator := bytes.IndexByte(record, '\t')
+			if separator < 0 {
+				return fail("MANAGED_REPO_CORRUPT", "malformed Git tree entry")
+			}
+			info := strings.Fields(string(record[:separator]))
+			if len(info) != 3 {
+				return fail("MANAGED_REPO_CORRUPT", "malformed Git entry metadata")
+			}
+			if info[1] != "blob" || info[0] != "100644" && info[0] != "100755" {
+				continue
+			}
+			name := string(record[separator+1:])
+			if !strings.HasSuffix(strings.ToLower(name), ".md") {
+				continue
+			}
+			if _, err := safePath(name); err != nil {
+				return fail("MANAGED_REPO_CORRUPT", "managed Markdown tree contains an unsafe path")
+			}
+			if prefix != "" && !strings.HasPrefix(name, prefix+"/") {
+				continue
+			}
+			blobs = append(blobs, documentBlob{path: name, oid: info[2]})
 		}
-		separator := bytes.IndexByte(record, '\t')
-		if separator < 0 {
-			return nil, fail("MANAGED_REPO_CORRUPT", "malformed Git tree entry")
-		}
-		info := strings.Fields(string(record[:separator]))
-		if len(info) != 3 {
-			return nil, fail("MANAGED_REPO_CORRUPT", "malformed Git entry metadata")
-		}
-		if info[1] != "blob" || info[0] != "100644" && info[0] != "100755" {
-			continue
-		}
-		name := string(record[separator+1:])
-		if !strings.HasSuffix(strings.ToLower(name), ".md") {
-			continue
-		}
-		if _, err := safePath(name); err != nil {
-			return nil, fail("MANAGED_REPO_CORRUPT", "managed Markdown tree contains an unsafe path")
-		}
-		if prefix != "" && !strings.HasPrefix(name, prefix+"/") {
-			continue
-		}
-		blobs = append(blobs, documentBlob{path: name, oid: info[2]})
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(blobs, func(i, j int) bool { return blobs[i].path < blobs[j].path })
 	return blobs, nil

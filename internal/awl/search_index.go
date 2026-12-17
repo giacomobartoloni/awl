@@ -2,17 +2,21 @@ package awl
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
-	searchIndexAppID   = 0x41574c49
-	searchIndexVersion = 1
+	searchIndexAppID    = 0x41574c49
+	searchIndexVersion  = 1
+	indexRefreshTimeout = 10 * time.Minute
 )
 
 const indexStateSchema = `
@@ -42,14 +46,14 @@ type indexStatus struct {
 // Hash the ordered managed Markdown path/blob pairs, not the entire Git
 // tree. Audit-only commits and non-document entries do not invalidate it.
 func documentFingerprint(blobs []documentBlob) string {
-	var b strings.Builder
+	digest := sha256.New()
 	for _, blob := range blobs {
-		b.WriteString(blob.path)
-		b.WriteByte(0)
-		b.WriteString(blob.oid)
-		b.WriteByte(0)
+		_, _ = digest.Write([]byte(blob.path))
+		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write([]byte(blob.oid))
+		_, _ = digest.Write([]byte{0})
 	}
-	return hash([]byte(b.String()))
+	return hex.EncodeToString(digest.Sum(nil))
 }
 
 // The cache belongs to the source repository's canonical local binding.
@@ -167,10 +171,30 @@ func readIndexCheckpoint(ctx context.Context, tx *sql.Tx, status *indexStatus) e
 		return err
 	}
 	status.Status = "stale"
-	if status.Indexed == status.Fingerprint {
+	return nil
+}
+
+// An unchanged immutable commit already identifies the same document tree.
+// A changed commit may be audit-only, so compare the document fingerprint.
+// A nil blob list means the fast path did not enumerate the tree.
+func readIndexSnapshot(ctx context.Context, tx *sql.Tx, p project, revision string) (indexStatus, []documentBlob, error) {
+	status := indexStatus{Status: "missing", Project: p.Slug, Revision: revision}
+	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
+		return status, nil, err
+	}
+	if status.Status != "missing" && status.BuiltAt == revision && status.Indexed != "" {
+		status.Status, status.Fingerprint = "current", status.Indexed
+		return status, nil, nil
+	}
+	blobs, err := listDocumentBlobs(ctx, p, revision, "")
+	if err != nil {
+		return status, nil, err
+	}
+	status.Fingerprint = documentFingerprint(blobs)
+	if status.Status != "missing" && status.Indexed == status.Fingerprint {
 		status.Status = "current"
 	}
-	return nil
+	return status, blobs, nil
 }
 
 func captureIndexSnapshot(ctx context.Context, p project) (indexStatus, []documentBlob, error) {
@@ -182,22 +206,25 @@ func captureIndexSnapshot(ctx context.Context, p project) (indexStatus, []docume
 	if err != nil {
 		return indexStatus{}, nil, err
 	}
-	if len(blobs) > maxSearchDocuments {
-		return indexStatus{}, nil, fail("SEARCH_LIMIT", "too many documents for the project index")
-	}
 	return indexStatus{Status: "missing", Project: p.Slug, Revision: revision, Fingerprint: documentFingerprint(blobs)}, blobs, nil
 }
 
 func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), localGitTimeout)
-	defer cancel()
-	status, blobs, err := captureIndexSnapshot(ctx, p)
-	if err != nil {
-		return status, err
+	timeout := localGitTimeout
+	if refresh {
+		timeout = indexRefreshTimeout
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	revision, err := headCommit(p)
+	if err != nil {
+		return indexStatus{}, err
+	}
+	status := indexStatus{Project: p.Slug, Revision: revision}
 	db, err := openSearchIndex(p, refresh)
 	if os.IsNotExist(err) && !refresh {
-		return status, nil
+		status, _, err := captureIndexSnapshot(ctx, p)
+		return status, err
 	}
 	if err != nil {
 		return status, err
@@ -208,10 +235,11 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 		return status, err
 	}
 	defer tx.Rollback()
-	if err := readIndexCheckpoint(ctx, tx, &status); err != nil {
+	status, _, err = readIndexSnapshot(ctx, tx, p, revision)
+	if err != nil {
 		return status, err
 	}
-	if !refresh || status.Status == "current" && !rebuild {
+	if !refresh || status.Status == "current" && !rebuild && !status.GraphTruncated {
 		return status, nil
 	}
 	// Recheck the snapshot after acquiring the writer lock. An older
@@ -223,7 +251,8 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	if statusNow.Fingerprint != status.Fingerprint {
 		return status, fail("INDEX_STALE", "managed documents changed during refresh; retry")
 	}
-	status.Revision, blobs = statusNow.Revision, currentBlobs
+	status.Revision = statusNow.Revision
+	blobs := currentBlobs
 	if status.Status == "missing" {
 		for _, stmt := range []string{
 			ftsSchema, indexStateSchema, indexLinksSchema,
@@ -243,9 +272,6 @@ func inspectSearchIndex(p project, refresh, rebuild bool) (indexStatus, error) {
 	graph := newSearchGraph(blobs)
 	count, err := populateFTS(ctx, tx, p, blobs, graph)
 	if err != nil {
-		return status, err
-	}
-	if err := writeIndexedLinks(ctx, tx, graph); err != nil {
 		return status, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO sections_fts(sections_fts) VALUES('integrity-check')"); err != nil {
