@@ -211,12 +211,12 @@ func (r *searchRanking) addSection(ctx context.Context, path, body string, start
 		return nil
 	}
 	r.count++
-	if len(r.buckets[bestScore]) == r.limit {
+	if r.acceptSection == nil && len(r.buckets[bestScore]) == r.limit {
 		return nil
 	}
 	excerpt, excerptLine, excerptEndLine, byteStart := sectionExcerpt(body, bestStart, bestEnd, bestLine, bestFirst)
 	ancestry := append(make([]searchHeading, 0, len(headings)), headings...)
-	r.buckets[bestScore] = append(r.buckets[bestScore], searchMatch{
+	hit := searchMatch{
 		Path: path, Line: bestLine, MatchedTerms: bestScore,
 		Excerpt: excerpt, ExcerptStartByte: byteStart,
 		ExcerptTruncated: len(excerpt) != len(body),
@@ -224,7 +224,13 @@ func (r *searchRanking) addSection(ctx context.Context, path, body string, start
 			StartLine: startLine, EndLine: endLine,
 			ExcerptStartLine: excerptLine, ExcerptEndLine: excerptEndLine, Headings: ancestry,
 		},
-	})
+	}
+	if r.acceptSection != nil {
+		anchor, _ := physicalLine(body, bestStart)
+		r.acceptSection(hit, anchor)
+	} else {
+		r.buckets[bestScore] = append(r.buckets[bestScore], hit)
+	}
 	return nil
 }
 
