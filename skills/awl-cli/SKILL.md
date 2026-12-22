@@ -1,6 +1,6 @@
 ---
 name: awl-cli
-description: Use when operating the awl CLI: searching or reading shared project memory, recording or updating managed documents, editing metadata, indexing, syncing, recovering or diagnosing an awl project.
+description: "Use when operating the awl CLI: searching or reading shared project memory, recording or updating managed documents, editing metadata, indexing, syncing, recovering or diagnosing an awl project."
 ---
 
 # awl CLI
