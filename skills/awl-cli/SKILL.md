@@ -1,6 +1,6 @@
 ---
 name: awl-cli
-description: Use awl to resume work from shared project memory, verify past decisions, record findings and handoffs, or manage Git-backed Markdown. Covers literal, FTS5, semantic and hybrid search, YAML edits, setup, sync, recovery and retries.
+description: Use awl to resume work from shared project memory, verify past decisions, record findings and handoffs, or manage Git-backed Markdown. Covers literal, FTS5, semantic and hybrid search, YAML edits, setup, sync, recovery and retries. For AgentWorklog document conventions, templates, guides and the project knowledge base (kb), use the awl-worklog skill.
 ---
 
 # awl CLI
@@ -26,6 +26,14 @@ Use `awl` from the intended source Git repository or linked worktree. Documents 
 ## Missing managed storage
 
 If doctor reports `MANAGED_REPO_MISSING` for an initialized project, do not bootstrap, rebind or sync as a repair. Check `awl help recover` (introduced in v0.5.0), verify the intended configured remote independently and obtain authorization. Current builds recreate missing storage parents below an existing safe directory. Recovery reads without pushing, refuses existing storage, cannot restore local-only history and reports `continuity: unproven`. Read the recovery reference first; verify with doctor, ls and relevant reads before separately authorized sync.
+
+## AgentWorklog documents and the project kb
+
+AgentWorklog Markdown lives in the vault and is mapped to project-relative paths in the awl managed store for enrolled repositories (`Activities/...`, `Specs/...`, `Plans/...`, `Research/...`, `Living/...`, `kb/...`). The vault copy is the source of truth; mirror only supported operations and verify both writes.
+
+For document conventions, layout, templates, guides and the knowledge base workflow, use the **`awl-worklog`** skill. Use this skill for the CLI itself: commands, retrieval modes, metadata, writes, recovery and sync.
+
+Never initialize a project, configure remotes, enable dual-write or run refresh/sync without explicit authorization; the user manages awl initialization and usage personally.
 
 ## Limits
 
@@ -70,5 +78,6 @@ See [retrieval commands, exact provisioning and troubleshooting](references/comm
 
 - [Commands and responses](references/commands.md): setup, recovery, diagnostics, sync, reads, writes, audit and retries.
 - [YAML metadata](references/metadata.md): pointers, typed JSON, atomic sets and supported sequences.
+- Related skill `awl-worklog`: AgentWorklog rationale, layout, links, kb conventions, guides and templates.
 
 Prefer installed CLI help when behavior differs from reference examples.
