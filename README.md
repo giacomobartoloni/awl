@@ -106,7 +106,12 @@ Check each command before continuing. If a write outcome is unclear, inspect the
 
 ## Use with coding agents
 
-Expose the [`awl-cli` skill](skills/awl-cli/SKILL.md) through your agent harness. Try this instruction in an initialized project.
+Expose two skills through your agent harness:
+
+- [`awl-worklog`](skills/awl-worklog/SKILL.md) — when and why to use awl, AgentWorklog layout and naming (`YYYY/MM`, `Living/`, `Research/`), knowledge base conventions, relative Markdown links, guides and templates. Tell the agent to use it for all substantive work tracking.
+- [`awl-cli`](skills/awl-cli/SKILL.md) — the CLI itself: search modes, reads, writes, metadata, recovery and sync.
+
+Try this instruction in an initialized project.
 
 > Before changing login validation, search the worklog for TestExpiredToken. Read the original note and compare it with the current tests. Tell me what still needs verification. After the change, update the note with the result, the source revision if known, and any remaining risk. Read it back. Keep the update local.
 
@@ -332,7 +337,8 @@ See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for publ
 - [Installation and prerequisites](docs/installation.md)
 - [CLI command reference](skills/awl-cli/references/commands.md)
 - [YAML metadata reference](skills/awl-cli/references/metadata.md)
-- [Reusable agent skill](skills/awl-cli/SKILL.md)
+- [AgentWorklog worklog skill](skills/awl-worklog/SKILL.md)
+- [CLI agent skill](skills/awl-cli/SKILL.md)
 
 **Contributors and design**
 
