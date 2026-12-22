@@ -1,6 +1,6 @@
 ---
 name: awl-cli
-description: Use awl to resume work from shared project memory, verify past decisions, record findings and handoffs, or manage Git-backed Markdown. Covers literal, FTS5, semantic and hybrid search, YAML edits, setup, sync, recovery and retries. For AgentWorklog document conventions, templates, guides and the project knowledge base (kb), use the awl-worklog skill.
+description: Use when operating the awl CLI: searching or reading shared project memory, recording or updating managed documents, editing metadata, indexing, syncing, recovering or diagnosing an awl project.
 ---
 
 # awl CLI
@@ -29,7 +29,7 @@ If doctor reports `MANAGED_REPO_MISSING` for an initialized project, do not boot
 
 ## AgentWorklog documents and the project kb
 
-AgentWorklog Markdown lives in the vault and is mapped to project-relative paths in the awl managed store for enrolled repositories (`Activities/...`, `Specs/...`, `Plans/...`, `Research/...`, `Living/...`, `kb/...`). The vault copy is the source of truth; mirror only supported operations and verify both writes.
+AgentWorklog Markdown lives in the configured workspace root and is mapped to project-relative paths in the awl managed store for enrolled repositories (`Activities/...`, `Specs/...`, `Plans/...`, `Research/...`, `Living/...`, `kb/...`). The workspace copy is the source of truth; mirror only supported operations and verify both writes.
 
 For document conventions, layout, templates, guides and the knowledge base workflow, use the **`awl-worklog`** skill. Use this skill for the CLI itself: commands, retrieval modes, metadata, writes, recovery and sync.
 

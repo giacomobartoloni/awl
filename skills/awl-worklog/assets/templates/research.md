@@ -10,7 +10,7 @@ tags: [research, {{repo}}]
 ---
 
 # {{title}}
-**Repo**: `{{repo}}` | **Agent**: `{{agent}}` | **Activity**: [activity](../Activities/YYYY/MM/{{activity}}.md) | **Branch**: {{branch}}
+**Repo**: `{{repo}}` | **Agent**: `{{agent}}` | **Activity**: [activity](../../../Activities/YYYY/MM/{{activity}}.md) | **Branch**: {{branch}}
 
 <!-- Repository-specific research: AgentWorklog/<repo>/Research/YYYY/MM/YYYY-MM-DD-<topic>-research.md
      Cross-repository research: AgentWorklog/_research/YYYY/MM/YYYY-MM-DD-<topic>.md with a home `repo:`. -->
@@ -22,4 +22,4 @@ tags: [research, {{repo}}]
 - Source / command / version
 ## Limitations and open questions
 ## Links
-- Activity: [activity](../Activities/YYYY/MM/{{activity}}.md)
+- Activity: [activity](../../../Activities/YYYY/MM/{{activity}}.md)

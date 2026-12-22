@@ -10,7 +10,7 @@ tags: [spec, {{repo}}]
 ---
 
 # {{title}}
-**Repo**: `{{repo}}` | **Agent**: `{{agent}}` | **Activity**: [activity](../Activities/YYYY/MM/{{activity}}.md) | **Branch**: {{branch}}
+**Repo**: `{{repo}}` | **Agent**: `{{agent}}` | **Activity**: [activity](../../../Activities/YYYY/MM/{{activity}}.md) | **Branch**: {{branch}}
 
 ## Goal
 ## Requirements
@@ -18,5 +18,5 @@ tags: [spec, {{repo}}]
 ## Approach
 ## Risks / Rejected Alternatives
 ## Links
-- Activity: [activity](../Activities/YYYY/MM/{{activity}}.md)
+- Activity: [activity](../../../Activities/YYYY/MM/{{activity}}.md)
 - ADR: `docs/adr/...`

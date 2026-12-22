@@ -24,7 +24,7 @@ Declare the wiki categories for this repository. The category comes from the pat
 - Save every primary source as an immutable copy under `kb/raw/` before writing or updating a wiki page.
 - Update `kb/index.md` and append to `kb/log.md` on every ingest.
 - Set `sources` on the wiki page using managed-store-relative paths (`kb/raw/...`); external URLs are supplementary only.
-- Use relative Markdown links between wiki pages; never introduce Obsidian `[[...]]` wikilinks.
+- Use relative Markdown links between wiki pages; never introduce Obsidian-style `[[...]]` wikilinks.
 - Keep raw sources immutable: a changed source becomes a new raw file.
 
 ## Query rules

@@ -337,7 +337,8 @@ See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for publ
 - [Installation and prerequisites](docs/installation.md)
 - [CLI command reference](skills/awl-cli/references/commands.md)
 - [YAML metadata reference](skills/awl-cli/references/metadata.md)
-- [Reusable agent skill](skills/awl-cli/SKILL.md)
+- [AgentWorklog worklog skill](skills/awl-worklog/SKILL.md)
+- [CLI agent skill](skills/awl-cli/SKILL.md)
 
 **Contributors and design**
 

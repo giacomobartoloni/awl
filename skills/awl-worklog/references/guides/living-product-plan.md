@@ -9,6 +9,12 @@ tags: [agent-worklog, product, roadmap, convention]
 
 # Living Product Plan
 
+## Contents
+
+- [Purpose](#purpose) · [Location and naming](#location-and-naming) · [Frontmatter](#frontmatter) · [Document layout](#document-layout)
+- [Feature register](#feature-register) · [Decision register](#decision-register) · [Update protocol](#update-protocol) · [Update ritual](#update-ritual)
+- [Boundaries — keep OUT](#boundaries--keep-out)
+
 ## Purpose
 
 Define one long-lived product artifact per product: a living document that holds the product vision, a feature register, and an append-only decision register, and that is updated as choices are made and features are added or removed.
@@ -20,7 +26,7 @@ The plan is a **thin staging and index**, not a container for implementation det
 | Artifact | Path |
 |---|---|
 | The living plan | `AgentWorklog/<repo-slug>/Living/ProductPlan.md` (optional; create only if the repo has a product-focused roadmap) |
-| Other living documents | `AgentWorklog/<repo-slug>/Living/<Name>.md` (for example `EditorialPromotionPlan.md`, `ProductOperatingModel.md`) |
+| Other living documents | `AgentWorklog/<repo-slug>/Living/<Name>.md` (for example `OperatingModel.md`) |
 | Template | `assets/templates/product-plan.md` in the `awl-worklog` skill |
 | This guide | `references/guides/living-product-plan.md` in the `awl-worklog` skill |
 
@@ -109,7 +115,7 @@ Update the plan after: scope decisions, new evidence, a release, a drop, or the 
 - Each relevant Activity links to the plan and the feature; the plan links back to Activity, Spec, and Plan.
 - Do not retro-edit completed Activity notes to add backlinks.
 - Before saving: re-read the current file, verify IDs and links, apply local edits, and review the diff. One editor at a time.
-- After creating or substantially editing the plan, run `qmd update` from the vault root so it stays searchable (see the Semantic Search rules).
+- If an external indexer is configured for the worklog (for example qmd), refresh it from the workspace root after creating or substantially editing the plan.
 
 ## Boundaries — keep OUT
 
@@ -121,8 +127,8 @@ Deliberately excluded from the living plan:
 - Full research documents (link the research instead).
 - Architecture Decision Records (link the repository ADR instead).
 
-Also: no duplicated backlog, no priority implied by ordering, no rewritten decisions. Use Obsidian-native features only — properties/frontmatter and backlinks, with **relative Markdown links**; never Dataview, Bases, or Obsidian `[[...]]` wikilinks.
+Also: no duplicated backlog, no priority implied by ordering, no rewritten decisions. Keep the plan plain Markdown with **relative Markdown links**; do not require Dataview, Bases, or Obsidian-style `[[...]]` wikilinks.
 
 ## Worked example
 
-`AgentWorklog/mathboard/Living/ProductPlan.md` is the reference implementation, seeded from `AgentWorklog/_research/YYYY/MM/YYYY-MM-DD-<topic>.md`.
+Start from `assets/templates/product-plan.md`. Seed the plan from a cross-repository research note under `AgentWorklog/_research/YYYY/MM/YYYY-MM-DD-<topic>.md` when the product vision and features need to be captured for the first time.

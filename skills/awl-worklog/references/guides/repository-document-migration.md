@@ -9,13 +9,19 @@ tags: [agent-worklog, documentation, migration]
 
 # Repository Operational Documentation Migration
 
+## Contents
+
+- [Purpose](#purpose) · [Ownership boundary](#ownership-boundary) · [Preconditions](#preconditions) · [Destination mapping](#destination-mapping)
+- [Provenance frontmatter](#provenance-frontmatter) · [Migration procedure](#migration-procedure) · [Mixed documents](#mixed-documents)
+- [Worktree and concurrency rules](#worktree-and-concurrency-rules) · [Rollback](#rollback) · [Completion checklist](#completion-checklist) · [Examples](#examples)
+
 ## Purpose
 
-Use this guide to migrate legacy operational artifacts from a source repository into that repository's `AgentWorklog` storage. The goal is one authoritative copy in the correct domain: code-coupled documentation remains in Git; operational work artifacts move to the vault.
+Use this guide to migrate legacy operational artifacts from a source repository into that repository's `AgentWorklog` storage. The goal is one authoritative copy in the correct domain: code-coupled documentation remains in Git; operational work artifacts move to the worklog.
 
 This is a selective clean cutover, not a bulk move of every file under `docs/`.
 
-> **Classification prerequisite (2026-10-17):** First apply [Project knowledge lifecycle](project-knowledge-lifecycle.md). This guide is limited to migrating **operational** artifacts *from Git to AgentWorklog* after that classification. A durable project requirement, research finding, experimental result or design rationale may belong in Git even while it is `draft`, `exploratory` or unapproved. The lifecycle guide takes precedence for ownership decisions; this document supplies the Git-to-vault cutover procedure.
+> **Classification prerequisite (2026-10-17):** First apply [Project knowledge lifecycle](project-knowledge-lifecycle.md). This guide is limited to migrating **operational** artifacts *from Git to AgentWorklog* after that classification. A durable project requirement, research finding, experimental result or design rationale may belong in Git even while it is `draft`, `exploratory` or unapproved. The lifecycle guide takes precedence for ownership decisions; this document supplies the Git-to-worklog cutover procedure.
 
 ## Ownership Boundary
 
@@ -52,7 +58,7 @@ Before changing either location:
 
 ## Destination Mapping
 
-All paths below are relative to the configured vault root, never to the repository worktree. `YYYY/MM` matches the document's `created` date; agents create the `YYYY/MM` directories automatically.
+All paths below are relative to the configured workspace root (the directory containing `AgentWorklog/`), never to the repository worktree. `YYYY/MM` matches the document's `created` date; agents create the `YYYY/MM` directories automatically.
 
 ```text
 Specification   -> AgentWorklog/<repo-slug>/Specs/YYYY/MM/YYYY-MM-DD-<topic>-spec.md
@@ -84,7 +90,7 @@ activity: Activities/YYYY/MM/<activity-note>.md
 branch: <active-migration-branch>
 ```
 
-`activity` and other frontmatter references are project-relative paths ending in `.md` (or YAML lists of such paths), never Obsidian wikilinks or Markdown links.
+`activity` and other frontmatter references are project-relative paths ending in `.md` (or YAML lists of such paths), never wikilinks or Markdown links.
 
 `source_commit` records where the source content can be recovered from Git history. It does not make the repository copy authoritative.
 
@@ -116,15 +122,15 @@ Choose the destination from the mapping above. Normalize the filename to lowerca
 - otherwise append `--<normalized-branch>` or choose a more specific topic slug;
 - never overwrite or silently discard either document.
 
-### 4. Create the vault document
+### 4. Create the worklog document
 
 Create the destination from the relevant AgentWorklog template in this skill at `assets/templates/`. Add provenance frontmatter, link the related activity, and migrate the complete meaningful content.
 
 All resulting documentation must be in English. Translate legacy prose without changing requirements, decisions, commands, code samples, dates, identifiers, or quoted external text. Preserve headings, checklists, code fences, tables, and links unless they are obsolete.
 
-Use **relative Markdown links** within awl-managed documents; never introduce Obsidian `[[...]]` wikilinks. Links that leave the repository's managed store remain vault/filesystem navigation and are not resolved by awl. Reference repository documents (ADRs, `GLOSSARY.md`, code docs) as repository-relative code paths, not links.
+Use **relative Markdown links** within awl-managed documents; never introduce Obsidian-style `[[...]]` wikilinks. Links that leave the repository's managed store remain workspace/filesystem navigation and are not resolved by awl. Reference repository documents (ADRs, `GLOSSARY.md`, code docs) as repository-relative code paths, not links.
 
-Do not copy an ADR into the vault. Replace embedded ADR content with `adr_refs` (repository-relative paths) and a concise operational explanation only when required by the activity. Do not copy `GLOSSARY.md` into the vault either; link to its repository-relative path.
+Do not copy an ADR into the worklog. Replace embedded ADR content with `adr_refs` (repository-relative paths) and a concise operational explanation only when required by the activity. Do not copy `GLOSSARY.md` into the worklog either; link to its repository-relative path.
 
 ### 5. Verify content before cutover
 
@@ -135,17 +141,17 @@ Before deleting the source, verify:
 - requirements and decisions retain their meaning;
 - all relative links were reviewed;
 - the activity links to the migrated document and the migrated document links back;
-- no secret or credential entered the vault;
-- frontmatter values are valid and the target appears in the expected Obsidian view.
+- no secret or credential entered the worklog;
+- frontmatter values are valid and the target appears in the expected Markdown workspace view.
 
 If this verification fails, keep the source and fix the target. Do not proceed with partial content.
 
 ### 6. Update references
 
-Update vault links to the new canonical note using relative Markdown links. In the repository:
+Update worklog links to the new canonical note using relative Markdown links. In the repository:
 
 - remove references whose only purpose was to point at the legacy operational artifact;
-- do not commit a personal absolute vault path;
+- do not commit a personal absolute worklog path;
 - do not leave a redirect stub or a duplicate copy;
 - keep or rewrite references only when the codebase still needs code-coupled information.
 
@@ -173,7 +179,7 @@ When one file combines operational planning with durable code documentation:
 2. move only the operational sections to AgentWorklog;
 3. rewrite each result so it is understandable independently;
 4. link from the AgentWorklog note to repository ADRs or durable docs when needed;
-5. do not create bidirectional dependencies on a user-specific absolute vault path.
+5. do not create bidirectional dependencies on a user-specific absolute worklog path.
 
 If the split cannot produce two coherent documents, keep the file in the repository and record the decision in the activity.
 
@@ -192,7 +198,7 @@ If a cutover must be reversed:
 
 1. restore the source from the recorded `source_commit` through Git;
 2. restore any repository references;
-3. remove the vault target only after confirming no activity, plan, spec, or research note depends on it;
+3. remove the worklog target only after confirming no activity, plan, spec, or research note depends on it;
 4. record the rollback and reason in the migration activity.
 
 Never leave both copies active after rollback. Explicitly choose the authoritative location again.
@@ -205,9 +211,9 @@ Never leave both copies active after rollback. Explicitly choose the authoritati
 - [ ] Destination follows the AgentWorklog naming, `YYYY/MM`, and folder rules
 - [ ] Migrated content is complete and in English
 - [ ] ADRs and code-coupled documentation remain in the repository
-- [ ] No secrets or personal vault paths were committed to the repository
+- [ ] No secrets or personal worklog paths were committed to the repository
 - [ ] Target collision was checked; nothing was overwritten
-- [ ] Vault links and frontmatter are valid; relative Markdown links only
+- [ ] Worklog links and frontmatter are valid; relative Markdown links only
 - [ ] Obsolete repository references were removed
 - [ ] Legacy operational source was deleted after target verification
 - [ ] No duplicate or redirect stub remains
@@ -219,7 +225,7 @@ Never leave both copies active after rollback. Explicitly choose the authoritati
 ### Migrate
 
 ```text
-repo/docs/superpowers/specs/2026-08-10-payment-retry-design.md
+repo/docs/framework/specs/2026-08-10-payment-retry-design.md
 -> AgentWorklog/payment-service/Specs/2026/08/2026-08-10-payment-retry-spec.md
 ```
 

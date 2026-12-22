@@ -2,6 +2,7 @@
 type: activity
 repo: {{repo}}
 branch: {{branch}}
+worktree: {{worktree}}
 agent: {{agent}}
 status: active
 created: {{created}}
@@ -23,7 +24,7 @@ tags: [activity, {{repo}}]
 
 ## Context / Links
 - Repo: `~/projects/...` | Branch: `{{branch}}` | Worktree: `{{worktree}}` | Issue: `#...`
-- ADR: `docs/adr/...` | Spec: [spec](../Specs/YYYY/MM/YYYY-MM-DD-<topic>-spec.md) | Plan: [plan](../Plans/YYYY/MM/YYYY-MM-DD-<topic>-plan.md)
+- ADR: `docs/adr/...` | Spec: [spec](../../../Specs/YYYY/MM/YYYY-MM-DD-<topic>-spec.md) | Plan: [plan](../../../Plans/YYYY/MM/YYYY-MM-DD-<topic>-plan.md)
 
 ## Scope
 In: ...

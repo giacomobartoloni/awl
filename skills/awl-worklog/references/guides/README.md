@@ -10,7 +10,6 @@ tags: [index, guides, runbooks]
 
 | Topic | Guide | Search terms |
 | --- | --- | --- |
-| Start, deploy, verify and stop a local MuleSoft application | [MuleSoft application startup runbook](running-mulesoft-applications.md) | mulesoft, mule-ee, startup, Anypoint Studio, testingMode, studioCheckerEnabled, standalone, APIKit |
 | Move operational documents out of a repository | [Repository document migration](repository-document-migration.md) | migration, worklogs, specs, plans |
 | Maintain a product roadmap and decision register | [Living product plan](living-product-plan.md) | roadmap, product, decisions |
 | Maintain project knowledge | [Project knowledge lifecycle](project-knowledge-lifecycle.md) | knowledge, documentation, lifecycle |

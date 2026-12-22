@@ -10,11 +10,11 @@ tags: [plan, {{repo}}]
 ---
 
 # {{title}}
-**Repo**: `{{repo}}` | **Agent**: `{{agent}}` | **Activity**: [activity](../Activities/YYYY/MM/{{activity}}.md) | **Branch**: {{branch}}
+**Repo**: `{{repo}}` | **Agent**: `{{agent}}` | **Activity**: [activity](../../../Activities/YYYY/MM/{{activity}}.md) | **Branch**: {{branch}}
 
 ## Goal
 ## Phases
 ## Dependencies
 ## Verification
 ## Links
-- Activity: [activity](../Activities/YYYY/MM/{{activity}}.md)
+- Activity: [activity](../../../Activities/YYYY/MM/{{activity}}.md)

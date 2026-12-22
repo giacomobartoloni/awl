@@ -15,7 +15,7 @@ tags: [kb, {{repo}}]
 
 <!-- Wiki page: AgentWorklog/<repo>/kb/wiki/<category>/<slug>.md
      Use relative Markdown links to other pages, e.g. [glossary](concepts/glossary.md).
-     Never use Obsidian [[...]] wikilinks. -->
+     Never use Obsidian-style [[...]] wikilinks. -->
 
 ## Summary
 
