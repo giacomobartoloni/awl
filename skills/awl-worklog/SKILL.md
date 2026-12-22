@@ -1,6 +1,6 @@
 ---
 name: awl-worklog
-description: Use when starting or recording substantive work in a repository that tracks work in AgentWorklog, or when creating, updating, closing or migrating AgentWorklog documents, living documents, research notes or the project knowledge base (kb).
+description: "Use when starting or recording substantive work in a repository that tracks work in AgentWorklog, or when creating, updating, closing or migrating AgentWorklog documents, living documents, research notes or the project knowledge base (kb)."
 ---
 
 # AgentWorklog with awl — worklog conventions
