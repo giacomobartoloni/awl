@@ -73,6 +73,10 @@ func resolveInitRequest(s initState, slug, remote, requestedBranch, repoDir, exp
 	if explicit != "" && explicit != slug {
 		return initRequest{}, fail("PROJECT_CONFLICT", "--project disagrees with source project")
 	}
+	remote, err := resolveRemote(remote, existing.Remote)
+	if err != nil {
+		return initRequest{}, err
+	}
 	remoteBranch := requestedBranch
 	if initialized {
 		if remote != "" && remote != existing.Remote {

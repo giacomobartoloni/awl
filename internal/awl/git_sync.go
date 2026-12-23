@@ -20,51 +20,69 @@ const (
 	syncMaxCommits  = 5000
 )
 
+type syncMode uint8
+
+const (
+	manualSync syncMode = iota
+	automaticSync
+)
+
 func (c *cli) commandSync(fs *flag.FlagSet, args []string) int {
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable sync result")
 	if e := fs.Parse(args); e != nil || fs.NArg() != 0 {
 		return c.emitError(fail("USAGE", "sync accepts only --json; merge and unrelated-history options are not implemented"))
 	}
+	r, err := c.runSync(manualSync)
+	if err != nil {
+		return c.emitError(err)
+	}
+	return c.emit(r)
+}
+
+func (c *cli) runSync(mode syncMode) (result, error) {
 	// Resolve the project only after taking the sync lock. A branch update
 	// holds that lock for both config writes, so sync cannot use a stale target.
 	_, common, e := source()
 	if e != nil {
-		return c.emitError(e)
+		return result{}, e
 	}
 	// Do not create synchronization lock state in an uninitialized source
 	// repository. The canonical directory is created only by explicit init.
 	commonDir := filepath.Join(common, "awl")
 	st, e := os.Lstat(commonDir)
 	if os.IsNotExist(e) {
-		return c.emitError(fail("PROJECT_NOT_INITIALIZED", "run awl init before syncing"))
+		return result{}, fail("PROJECT_NOT_INITIALIZED", "run awl init before syncing")
 	}
 	if e != nil {
-		return c.emitError(e)
+		return result{}, e
 	}
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-		return c.emitError(fail("UNSAFE_PATH", "canonical awl configuration directory is unsafe"))
+		return result{}, fail("UNSAFE_PATH", "canonical awl configuration directory is unsafe")
 	}
-	unlock, e := flock(filepath.Join(commonDir, "sync.lock"))
+	lock := flock
+	if mode == automaticSync {
+		lock = tryFlock
+	}
+	unlock, e := lock(filepath.Join(commonDir, "sync.lock"))
 	if e != nil {
-		return c.emitError(e)
+		return result{}, e
+	}
+	if unlock == nil {
+		return result{Status: "busy"}, nil
 	}
 	defer unlock()
 	p, e := resolve(c.explicit)
 	if e != nil {
-		return c.emitError(e)
+		return result{}, e
 	}
 	if p.Remote == "" {
-		return c.emitError(fail("REMOTE_NOT_CONFIGURED", "configure a Git remote with awl remote add before syncing"))
+		return result{}, fail("REMOTE_NOT_CONFIGURED", "configure a Git remote with awl remote add before syncing")
+	}
+	if mode == automaticSync && relativeRemote(p.Remote) {
+		return result{}, fail("SYNC_RELATIVE_REMOTE", "automatic sync requires an absolute local path or a remote URL")
 	}
 
-	status, local, remote, e := syncFastForward(p)
-	if e != nil {
-		return c.emitError(e)
-	}
-	return c.emit(result{
-		Status: status, Project: p.Slug, Commit: local,
-		RemoteCommit: remote, RemoteBranch: p.RemoteBranch,
-	})
+	return syncWithState(p, mode)
 }
 
 func remoteRef(p project) string {

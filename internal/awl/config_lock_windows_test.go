@@ -14,6 +14,13 @@ func TestWindowsFileLockSerializesAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if unlock, err := tryFlock(path); err != nil || unlock != nil {
+		if unlock != nil {
+			unlock()
+		}
+		release()
+		t.Fatalf("tryFlock on held lock: %v", err)
+	}
 
 	acquired := make(chan error, 1)
 	go func() {

@@ -11,8 +11,9 @@ import (
 func TestCLIContractRemoteSetBranchPreservesManagedHistory(t *testing.T) {
 	c := fixture(t)
 	url := "git@example.invalid:team/worklogs.git"
-	c.mustCall(t, nil, "init", "--slug", "demo", "--remote", url, "--json")
+	c.mustCall(t, nil, "init", "--slug", "demo", "--json")
 	created := c.mustCall(t, []byte("---\nstatus: active\n---\n# Keep\n"), "create", "Notes/keep.md", "--json")
+	c.mustCall(t, nil, "remote", "add", url, "--json")
 	shared, local := remoteBranchPaths(c)
 	before, err := parseLocal(local)
 	if err != nil {

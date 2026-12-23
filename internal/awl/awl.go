@@ -31,6 +31,7 @@ type result struct {
 	Commit       string      `json:"commit,omitempty"`
 	RemoteCommit string      `json:"remote_commit,omitempty"`
 	RemoteBranch string      `json:"remote_branch,omitempty"`
+	SyncStatus   string      `json:"sync_status,omitempty"`
 	Continuity   string      `json:"continuity,omitempty"`
 	Warning      string      `json:"warning,omitempty"`
 	Tree         string      `json:"document_tree,omitempty"`

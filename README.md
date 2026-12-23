@@ -27,7 +27,7 @@ When a new agent takes over a bug fix, the diff shows what changed. It may leave
 With `awl` (AgentWorklog CLI), you record those details in a project worklog. A later session can search for the failing test, open the original note, and check whether the finding still applies. People and agents can use the same Markdown from different tools.
 
 - **Local by default.** Worklog changes go to a separate managed Git repository. The source checkout stays clean.
-- **Shared on your terms.** Linked worktrees share one local worklog. Across machines, [sync explicitly](#team-collaboration) with a trusted Git remote.
+- **Shared on your terms.** Linked worktrees share one local worklog. A [configured AWL remote](#team-collaboration) enables automatic sync after document changes.
 - **Selective by design.** You choose what to record and retrieve. AWL does not capture conversations or inject notes into a session automatically.
 
 > [!IMPORTANT]
@@ -168,7 +168,15 @@ awl remote add git@example.com:team/worklogs.git --branch worklogs/my-project
 awl sync
 ```
 
-Replace the example URL and branch with the intended destination. `remote add` only configures the target; `sync` performs the explicit exchange. On another machine, initialize an authorized local project with the same project identity and remote target, then synchronize before making changes.
+**Configuring an AWL remote enables automatic publication.** Choose a trusted URL and branch. Configuration itself contacts no remote. The first document change can publish all pending worklog history. The source repository’s Git remote alone never enables this behavior.
+
+For a local Git destination, `init --remote` and `remote add` store an absolute path so that changing directories or worktrees cannot redirect a push. Older configurations with relative paths skip automatic publication and issue a warning. Check the destination from the intended directory before running a manual sync.
+
+AWL commits locally first. The first changed write attempts a foreground sync. Later writes do so once at least five minutes have elapsed since the last attempt. Linked worktrees share the interval. If another operation holds the sync lock, the write returns immediately after saving locally. A failed attempt starts the same five-minute wait and produces a warning.
+
+Read `status` for the local write and `sync_status` for the automatic sync outcome. A successful local write alone does not confirm publication.
+
+A write during the interval stays local until a later sync. There is no timer. Run `awl sync` to publish immediately, for example before switching machines. **Sync before editing on another machine** to avoid creating divergent histories.
 
 `sync` supports first publication to an absent branch, fast-forward publication and import, and adoption from a recognized pristine local bootstrap. After an authorized sync, the second agent can repeat the [test-name lookup](#quick-start) to find the published result.
 
@@ -280,7 +288,7 @@ Source Git repository / linked worktrees
 Local managed bare Git repository
   Markdown + YAML frontmatter + audit history
          ^
-         |  awl sync (explicit, fast-forward only)
+         |  on change or awl sync (fast-forward only)
          v
 Optional shared Git repository / project branch
 ```
@@ -326,7 +334,7 @@ For exact flags, payload formats, exit codes, audit behavior, and safety rules, 
 | Local Git-backed Markdown operations, literal search and audit history | Automatic session capture and background sync |
 | Guarded YAML metadata edits and request replay | Merge/reconciliation of divergent histories |
 | Experimental SQLite FTS5 indexing and opt-in local semantic/hybrid retrieval | Production-grade durability and full cross-platform operation coverage |
-| Explicit fast-forward-only Git sync, local diagnostics, reusable agent skill, GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
+| Automatic and manual fast-forward-only Git sync, local diagnostics, reusable agent skill, GitHub Release archives and a reviewed Homebrew tap | Windows ARM64 release archives, Scoop, WinGet, Debian and RPM packages |
 
 See [GitHub Releases](https://github.com/giacomobartoloni/awl/releases) for published versions and changes. Crash recovery, concurrency edge cases, and platform hardening remain open areas of work.
 

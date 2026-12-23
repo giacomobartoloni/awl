@@ -80,3 +80,11 @@ func TestWriteTextResultRemoteAndEscaping(t *testing.T) {
 		t.Fatalf("text result mismatch:\ngot:  %q\nwant: %q", got, want)
 	}
 }
+
+func TestTextResultIncludesSyncOutcome(t *testing.T) {
+	var out bytes.Buffer
+	writeTextResult(&out, result{Status: "applied", SyncStatus: "published", RemoteBranch: "awl", RemoteCommit: "abc"})
+	if !strings.Contains(out.String(), "sync_status: published\n") || !strings.Contains(out.String(), "remote_commit: abc\n") {
+		t.Fatalf("missing sync outcome: %s", out.String())
+	}
+}

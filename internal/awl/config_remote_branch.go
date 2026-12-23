@@ -78,16 +78,11 @@ func setRemoteBranch(requested, explicit string) (project, bool, error) {
 	}
 	// Lock against sync first: no sync may resolve an intermediate two-file
 	// configuration. The init lock also serializes configuration writers.
-	unlockSync, err := flock(filepath.Join(commonDir, "sync.lock"))
+	unlock, err := lockRemoteConfig(commonDir)
 	if err != nil {
 		return project{}, false, err
 	}
-	defer unlockSync()
-	unlockInit, err := flock(filepath.Join(commonDir, "init.lock"))
-	if err != nil {
-		return project{}, false, err
-	}
-	defer unlockInit()
+	defer unlock()
 
 	sharedPath := filepath.Join(root, ".awl", "project.yaml")
 	localPath := filepath.Join(commonDir, "local.yaml")

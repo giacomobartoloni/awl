@@ -25,6 +25,9 @@ func TestCLIContractHelpAndVersionAreDiscoverableWithoutInit(t *testing.T) {
 		{[]string{"help", "search"}, []string{"--semantic", "--hybrid", "AWL user cache", "HF_HUB_OFFLINE=1", "interactive stderr"}},
 		{[]string{"recover", "--help"}, []string{"recover [--json]", "Never push", "checkpoint"}},
 		{[]string{"remote", "add", "--help"}, []string{"remote add GIT_URL", "Does not fetch or push"}},
+		{[]string{"init", "--help"}, []string{"automatic sync attempt", "5 minutes"}},
+		{[]string{"sync", "--help"}, []string{"Manual sync always attempts", "five-minute"}},
+		{[]string{"create", "--help"}, []string{"automatic sync attempt", "explicit awl sync"}},
 		{[]string{"metadata", "set", "Activities/example.md", "--help"}, []string{"metadata get", "metadata set", "metadata insert", "metadata remove", "JSON Pointers"}},
 		{[]string{"apply", "--help"}, []string{"request_id", "exit code 3"}},
 	} {

@@ -43,16 +43,11 @@ func recoverManaged(explicit string) (project, string, error) {
 		return project{}, "", fail("UNSAFE_PATH", "canonical configuration directory is unsafe")
 	}
 	// Same lock order as setRemoteBranch: sync first, then init.
-	unlockSync, err := flock(filepath.Join(dir, "sync.lock"))
+	unlock, err := lockRemoteConfig(dir)
 	if err != nil {
 		return project{}, "", err
 	}
-	defer unlockSync()
-	unlockInit, err := flock(filepath.Join(dir, "init.lock"))
-	if err != nil {
-		return project{}, "", err
-	}
-	defer unlockInit()
+	defer unlock()
 
 	// Preflight before parsing: never read a FIFO or redirected config. The
 	// canonical binding is required; a legacy source declaration is optional.

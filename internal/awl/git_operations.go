@@ -120,8 +120,9 @@ func (c *cli) writeRequest(req request) int {
 		if e != nil {
 			return c.emitError(e)
 		}
+		accepted := result{Status: status, Project: p.Slug, RequestID: req.RequestID, Commit: commit, Tree: tree, Members: members}
 		if _, e = gitText(p.GitDir, nil, nil, "update-ref", managedRef, commit, head); e == nil {
-			return c.emit(result{Status: status, Project: p.Slug, RequestID: req.RequestID, Commit: commit, Tree: tree, Members: members})
+			return c.finishWrite(p, head, accepted)
 		}
 		// A failed update-ref is not proof of a CAS race. Observe the actual
 		// managed ref before deciding whether publication succeeded or can be
@@ -133,7 +134,7 @@ func (c *cli) writeRequest(req request) int {
 		if newer == commit {
 			// The ref now points at our audited commit, despite the subprocess
 			// reporting failure (for example, after an interrupted response).
-			return c.emit(result{Status: status, Project: p.Slug, RequestID: req.RequestID, Commit: commit, Tree: tree, Members: members})
+			return c.finishWrite(p, head, accepted)
 		}
 		if newer == head {
 			return c.emitError(fail("GIT_PUBLICATION_FAILED", "Git ref update failed without advancing the managed head; request was not published and can be retried"))
