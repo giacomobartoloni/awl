@@ -73,6 +73,10 @@ func resolveInitRequest(s initState, slug, remote, requestedBranch, repoDir, exp
 	if explicit != "" && explicit != slug {
 		return initRequest{}, fail("PROJECT_CONFLICT", "--project disagrees with source project")
 	}
+	remote, err := resolveRemote(remote, existing.Remote)
+	if err != nil {
+		return initRequest{}, err
+	}
 	remoteBranch := requestedBranch
 	if initialized {
 		if remote != "" && remote != existing.Remote {
@@ -118,10 +122,6 @@ func resolveInitRequest(s initState, slug, remote, requestedBranch, repoDir, exp
 // an initialized project. A present legacy declaration is validated but never
 // written, and no file is created in the source working tree.
 func initializeWithBranch(slug, remote, requestedBranch, repoDir, explicit string) (project, error) {
-	var err error
-	if remote, err = normalizeRemote(remote); err != nil {
-		return project{}, err
-	}
 	if requestedBranch != "" {
 		if e := validRemoteBranch(requestedBranch); e != nil {
 			return project{}, e

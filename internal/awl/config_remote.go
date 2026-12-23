@@ -68,7 +68,14 @@ func relativeRemote(remote string) bool {
 	return colon < 0 || slash >= 0 && slash < colon
 }
 
-func normalizeRemote(remote string) (string, error) {
+// resolveRemote retains an existing spelling on an exact retry. In particular,
+// legacy relative paths must stay relative until an explicit migration.
+func resolveRemote(remote string, stored ...string) (string, error) {
+	for _, existing := range stored {
+		if remote != "" && remote == existing {
+			return existing, nil
+		}
+	}
 	remote = filepath.ToSlash(remote)
 	if err := validRemote(remote); err != nil {
 		return "", err
@@ -79,11 +86,23 @@ func normalizeRemote(remote string) (string, error) {
 	if filepath.VolumeName(remote) != "" {
 		return "", fail("INVALID_REMOTE", "drive-relative remote paths are ambiguous")
 	}
-	absolute, err := filepath.Abs(remote)
+	cwd, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
-	remote = filepath.ToSlash(absolute)
+	// Getwd may return a logical PWD containing symlinks. Resolve it before
+	// applying leading .. components, as the filesystem would.
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", err
+	}
+	// Join cleans .. lexically, which can change the destination when an
+	// earlier component is a symlink. Leave such paths for the filesystem.
+	if strings.Contains(remote, "/../") || strings.HasSuffix(remote, "/..") {
+		remote = strings.TrimSuffix(filepath.ToSlash(cwd), "/") + "/" + remote
+	} else {
+		remote = filepath.ToSlash(filepath.Join(cwd, remote))
+	}
 	return remote, validRemote(remote)
 }
 
@@ -201,10 +220,6 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 	if remote == "" {
 		return project{}, false, fail("REMOTE_REQUIRED", "remote add requires a nonempty URL")
 	}
-	var e error
-	if remote, e = normalizeRemote(remote); e != nil {
-		return project{}, false, e
-	}
 	root, common, e := source()
 	if e != nil {
 		return project{}, false, e
@@ -243,6 +258,10 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 		return project{}, false, e
 	}
 	bind, e := parseLocal(localPath)
+	if e != nil {
+		return project{}, false, e
+	}
+	remote, e = resolveRemote(remote, bind.Remote, legacy.Remote)
 	if e != nil {
 		return project{}, false, e
 	}

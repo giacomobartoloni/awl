@@ -256,7 +256,7 @@ Text and JSON keep the local request’s `status`, commit, members and exit code
 | `busy` | Another operation holds the sync lock. The write returns without waiting. |
 | `failed` | Check the warning. Local acceptance stands. |
 
-New local filesystem destinations are resolved relative to the directory where you run `init --remote` or `remote add` and stored as absolute paths. For an older relative destination, automatic sync skips exchange with a warning. Verify the destination from the intended working directory before manually syncing. AWL does not silently rewrite the old configuration.
+New local filesystem destinations are resolved relative to the directory where you run `init --remote` or `remote add` and stored as absolute paths. For an older relative destination, repeating the original path with `init --remote` or `remote add` preserves the stored spelling. Automatic sync still skips exchange with a warning. Verify the destination from the intended working directory before manually syncing. AWL does not silently rewrite the old configuration.
 
 Manual sync waits for the lock and bypasses the interval. Use it to publish pending changes or bring another machine up to date before editing.
 
