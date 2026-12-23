@@ -99,6 +99,8 @@ func TestCLIContractDoctorReadOnlyAndRedacted(t *testing.T) {
 	c := fixture(t)
 	c.init(t)
 	created := c.mustCall(t, []byte("# Private document\n"), "create", "Notes/private.md", "--request-id", "doctor-test", "--json")
+	remote := syncTestBareRemote(t)
+	c.mustCall(t, nil, "remote", "add", remote, "--json")
 	before := doctorSnapshot(t, filepath.Dir(c.Source))
 	for i := 0; i < 2; i++ {
 		r := readDoctor(t, c, 0, "--project", "demo", "doctor", "--json")
@@ -113,7 +115,7 @@ func TestCLIContractDoctorReadOnlyAndRedacted(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Fatalf("doctor %v: %d %s %s", args, code, out, stderr)
 		}
-		for _, secret := range []string{"git@example.invalid:demo-worklog.git", "fixture@example.invalid", "Fixture User", "Private document"} {
+		for _, secret := range []string{remote, "fixture@example.invalid", "Fixture User", "Private document"} {
 			if strings.Contains(string(out), secret) {
 				t.Fatalf("doctor leaked %q", secret)
 			}

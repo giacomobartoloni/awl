@@ -13,7 +13,7 @@ Provide a project-oriented, offline-first interface for reading, editing, indexi
 
 - A project is identified by a slug. The slug need not equal a repository or folder name.
 - Each project uses managed local Git and one authoritative **remote Git target (repository URL plus branch ref)** as its shared history. Multiple projects may use distinct remote branch refs in the same Git repository, with independent histories and without implying branch-level access isolation. One or more optional secondary integrations, including Google Drive as an initial candidate, connect to the remote Git hub. These are not co-equal authoritative backends.
-- A durable, locally managed **Git-based document replica** supports offline reads and changes; Git hub publication is **logically deferred** from local request acceptance. **Owner-confirmed 2026-11-06:** initial remote synchronization and derived index refresh are **explicit, recoverable invocations**, not automatic background work. Optional satellite projections can lag independently.
+- A durable, locally managed **Git-based document replica** supports offline reads and changes. Configured projects may synchronize after local acceptance (FR-12). Search index refresh remains explicit. Optional satellite projections can lag independently.
 - Clients access documents through awl. Direct filesystem mutation of its managed local state is not a supported editing interface. This is an API and audit boundary, not a claim of OS-level tamper resistance.
 - Markdown files remain portable, with YAML frontmatter as the metadata serialization. New AgentWorklog conventions target Open Knowledge Format (OKF) v0.2; legacy files are user-owned and must not be silently migrated.
 - OKF lifecycle status (draft, stable, deprecated) is distinct from the AgentWorklog extension workflow-status. No implicit mapping.
@@ -66,7 +66,7 @@ Priority is indicative: Core means candidate first increment, Later means explic
 | FR-09 | Core | Preserve locally accepted modifications in managed Git durably across restarts; do not silently discard changes awaiting publication to the authoritative Git remote. |
 | FR-10 | Core | Keep a durable, shared, operation-level audit in **Git commit messages** for locally completed mutating requests, including ordered member failures, request identity, result and actor provenance (not authenticated identity). A content-changing completed request produces **one content commit with audit**; a completed nonconcurrency all-failed or no-op mutating request produces **one audit-only commit**, with unchanged document tree. **Owner-confirmed exception (2026-11-06):** a request rejected before publication for an unsafe concurrent local conflict produces **no commit, including no audit-only commit**, and no durable shared-Git audit event; report the rejection to the caller. Do not infer audit intent/outcomes from diffs alone. Exact audit schema, scope of pre-execution invalid requests and retention remain review gates. |
 | FR-11 | Core | Support exchange of local Git commits and shared history with the project's authoritative Git remote, distinguishing locally committed changes from remotely accepted changes. Satellite synchronization behavior is separately scoped. |
-| FR-12 | Core | Expose local commit, Git hub publication, and per-satellite propagation status where applicable; errors, unresolved changes and conflicts must be visible without silent overwrites. **Initial execution policy (owner-confirmed 2026-11-06):** local accepted mutations never wait on remote Git synchronization or search indexing; these are **explicitly invoked, recoverable, idempotent-or-safe-to-retry operations** that can be run by a later awl process. No automatic background worker, required daemon or periodic scheduling is promised. |
+| FR-12 | Core | Expose local commit, Git hub publication and applicable satellite propagation status independently. A configured AWL remote enables foreground sync after document changes. Local acceptance survives sync failures. Manual sync bypasses the interval. Index refresh remains explicit. |
 | FR-13 | Core | Retain existing file contents and links unless an explicit modification succeeds. Never silently normalize, rewrite, move, overwrite, or delete user-owned Markdown. |
 | FR-14 | Core | Produce explicit per-operation error outcomes for nonexistent or ambiguous targets, malformed YAML, unavailable permissions, unsupported actions, and modifications that cannot be reconciled safely. |
 | FR-15 | Core | Constrain access to configured project scope and provider authorization; do not expose provider credentials or unrestricted local storage access. |
@@ -165,23 +165,24 @@ For the **first implementation increment**, the owner selected **Go** as the CLI
 
 These are explicit owner selections, **not implemented or demonstrated by the prior Python-only Git fixtures**. They do not override the local-first managed-Git/remote-Git-hub direction or choose a Git library, daemon, provider-neutral storage engine or micro-worktree mandate. See [request publication proposal](../architecture/2026-11-06-request-conflict-rejection-proposal.md).
 
-### Deferred execution contract (owner-selected 2026-11-06)
+### Post-commit execution contract (updated 2026-12-23)
 
 - **Local acceptance:** finish validation, final audited Git commit (including audit-only commits for locally completed no-op/all-failed mutating requests) and guarded ref publication before replying. Return local success independently of downstream Git/QMD status. Fatal unsafe concurrent request conflicts still return **no commit**.
-- **Remote Git sync:** a separately invoked operation performs fetch, conservative reconciliation, push and remote confirmation. Never assume `git pull` or network success; a failed attempt leaves locally acknowledged history intact for an explicit later retry.
+- **Remote Git sync.** After publishing a new request with a changed document tree, attempt fast-forward sync once if an AWL remote is configured and the last attempt was at least five minutes ago or absent. Serialize this check across linked worktrees. Manual sync always attempts. Record attempts separately from successes. A failed sync produces a warning and leaves local history intact.
 - **Search index refresh:** a separately invoked operation updates a read-only controlled projection of the **published** managed Git document tree and any derived index (QMD is still an evaluation candidate, not approved). Expose freshness/checkpoints; index failures cannot undo local changes. Embedding refresh may have a separate availability state.
-- **Recovery and execution:** an invocation may block its **own caller** while running the operation; "deferred" is relative to the local mutation request, **not a promise that it will execute in the background after the CLI exits**. A subsequent explicit invocation resumes/retries from Git history and derived state. A durable per-request job queue, required worker, cron, watcher and daemon are **not selected** for the first increment. Exact commands, policies and automatic future scheduling remain open.
+- **Recovery and execution.** A foreground attempt may delay the reply. No worker runs after exit. A later eligible change or manual sync can publish pending history.
 
-Acceptance additions (proposed; no implementation tests):
+Acceptance examples
 
 | ID | Scenario | Expected observable behavior |
 | --- | --- | --- |
-| ASYNC-AC-01 | Complete a local changing or audit-only request while network is unavailable and QMD is not installed | Local request is confirmed if local Git publication succeeds; remote/index remain pending/unavailable, without blocking or rollback |
+| ASYNC-AC-01 | Publish locally while offline | An eligible sync may delay the reply and warn. Local acceptance stands. Audit-only requests skip sync. |
 | ASYNC-AC-02 | Explicitly invoke sync later after local commits have accumulated | Safe attempt advances or reports conflict/pending, with idempotent retry; no new mutating-request audit is created by a network retry |
 | ASYNC-AC-03 | Explicitly refresh index after multiple changing commits | Only committed document content is projected; resulting index revision is marked current only when fully verified |
 | ASYNC-AC-04 | Locally complete an audit-only commit with the same document tree | Remote sync may remain pending; content reindexing need not recur solely because the commit SHA changed |
 | ASYNC-AC-05 | End the CLI process without invoking sync or index refresh | Neither operation is falsely reported as running or completed; later invocation can determine needed work |
 | ASYNC-AC-06 | Two agents invoke the same sync/refresh concurrently | Operations are safely serialized or coalesced per project; no corruption and no false completed status |
+| ASYNC-AC-07 | Change documents within five minutes of a failed or successful attempt | The write stays local. A manual sync can still run immediately. |
 
 ## 7. Architectural evaluation and open requirements
 

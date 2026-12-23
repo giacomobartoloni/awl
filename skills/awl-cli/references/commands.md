@@ -135,7 +135,7 @@ models:
 
 Starting with v0.6.1, refresh and model download progress appears on interactive stderr even with `--json`. Parse stdout separately and check the exit code. Redirect stderr or set `TERM=dumb` to disable progress. If a refresh reports `INDEX_STALE` because managed Markdown changed during embedding, wait for writes to finish before retrying the authorized refresh.
 
-AWL does not download the model for lexical commands. Only an explicit semantic index, semantic search, or hybrid search command can cause network access. The download has a 30-minute cancellable operation timeout, sends no HF_TOKEN credential, and verifies all manifest SHA-256 values before loading the model. Set HF_HUB_OFFLINE=1 to prevent a cache-miss download. A complete valid cached snapshot remains usable offline. If the model is missing or incomplete while offline, AWL reports SEMANTIC_MODEL_UNAVAILABLE. A corrupt cached artifact fails the same verification and is left in place for explicit repair.
+AWL does not download the model for lexical commands. Only an explicit semantic index, semantic search, or hybrid search command can trigger a model download. The download has a 30-minute cancellable operation timeout, sends no HF_TOKEN credential, and verifies all manifest SHA-256 values before loading the model. Set HF_HUB_OFFLINE=1 to prevent a cache-miss download. A complete valid cached snapshot remains usable offline. If the model is missing or incomplete while offline, AWL reports SEMANTIC_MODEL_UNAVAILABLE. A corrupt cached artifact fails the same verification and is left in place for explicit repair.
 
     # From the intended initialized source Git worktree
     awl doctor --json
@@ -239,7 +239,11 @@ Mutation JSON generally contains `status`, `project`, `request_id`, `commit`, `d
 - Check **both exit code and member statuses**; do not equate `local_commit` (text) or `commit` (JSON) with a changed document tree.
 - For ambiguous outcomes (e.g. `PUBLICATION_OUTCOME_UNKNOWN`), inspect state and retry the **same request ID and bytes**, not a new request.
 - For `CONCURRENT_REQUEST_CONFLICT`, reread before deciding on an action. Never silently overwrite the winner.
-### Explicit Git remote sync
+### Git remote sync
+
+With an AWL remote configured, a new commit that changes the document tree triggers one foreground sync attempt if none is recorded or at least five minutes have elapsed since the last attempt. This includes a partially successful `apply` with net changes. Replays, audit-only commits and reads never trigger sync. A later sync can publish all pending commits, including audit history.
+
+The interval is shared across linked worktrees and includes failed and manual attempts. A warning leaves the local request status, members and exit code intact. Check the remote outcome separately. No background task runs when the interval expires. To bypass the interval or bring another machine up to date before editing, run the following command.
 
 ```sh
 awl sync --json

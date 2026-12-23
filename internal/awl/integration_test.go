@@ -135,7 +135,7 @@ func (c testCLI) mustCall(t *testing.T, input []byte, args ...string) result {
 }
 func (c testCLI) init(t *testing.T) {
 	t.Helper()
-	r := c.mustCall(t, nil, "init", "--slug", "demo", "--remote", "git@example.invalid:demo-worklog.git", "--json")
+	r := c.mustCall(t, nil, "init", "--slug", "demo", "--json")
 	if r.Status != "initialized" {
 		t.Fatalf("init: %+v", r)
 	}

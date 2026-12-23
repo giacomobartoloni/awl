@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func syncTestGit(t *testing.T, args ...string) string {
@@ -35,7 +36,23 @@ func syncTestProject(t *testing.T, url, branch string) testCLI {
 		args = append(args, "--remote-branch", branch)
 	}
 	c.mustCall(t, nil, append(args, "--json")...)
+	seedSyncCooldown(t, c)
 	return c
+}
+
+func seedSyncCooldown(t *testing.T, c testCLI) {
+	t.Helper()
+	// These tests exercise explicit sync. Model a recent attempt so document
+	// writes do not publish before the manual sync under test.
+	common := filepath.Join(c.Source, ".git")
+	b, err := parseLocal(filepath.Join(common, "awl", "local.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := project{Common: common, GitDir: b.LocalRepo, Remote: b.Remote, RemoteBranch: b.RemoteBranch}
+	if err := writeSyncState(syncStatePath(p), syncState{Target: syncTarget(p), LastAttempt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func syncTestStatus(t *testing.T, c testCLI, expected string) result {

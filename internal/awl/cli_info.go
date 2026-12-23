@@ -10,9 +10,25 @@ import (
 // Unreleased source builds report "dev" and, when available, their VCS revision.
 var Version = "dev"
 
-const globalHelp = "Usage:\n  awl [--project SLUG] COMMAND [arguments] [options]\n  awl --help\n  awl --version\n\nCommands:\n  init        Initialize a local managed worklog\n  doctor      Diagnose local setup without changing state\n  remote add  Configure the worklog Git remote (does not sync)\n  remote set-branch  Change the branch before verified sync\n  sync        Synchronize with the configured Git remote (fast-forward only)\n  recover     Rebuild missing managed storage from the configured remote\n  ls          List Markdown document paths\n  read        Read a Markdown document\n  search      Search committed Markdown lexically, semantically, or with both\n  index       Inspect or explicitly refresh lexical and semantic indexes\n  create      Create a Markdown document without overwriting\n  edit        Replace an exact match in a document body\n  move        Move a managed Markdown document without rewriting links\n  metadata    Get or modify YAML frontmatter using JSON Pointers\n  apply       Apply a JSON document-operation request\n\nGlobal options:\n  --project SLUG   Confirm the current Git project's slug (before COMMAND)\n  --help, -h       Show help\n  --version        Show build version\n\nCommand options:\n  --json           Structured responses/errors for operational commands\n\nUse \"awl help COMMAND\" or \"awl COMMAND --help\" for syntax and examples.\nPaths are relative to the managed worklog root, not the source worktree.\nExperimental CLI; Git sync supports fast-forward only (no merge).\nExit codes: 0 success, 2 error, 3 partial apply, 4 output failure.\n"
+const globalHelp = "Usage:\n  awl [--project SLUG] COMMAND [arguments] [options]\n  awl --help\n  awl --version\n\nCommands:\n  init        Initialize a local managed worklog\n  doctor      Diagnose local setup without changing state\n  remote add  Configure the worklog Git remote (does not sync)\n  remote set-branch  Change the branch before verified sync\n  sync        Synchronize with the configured Git remote (fast-forward only)\n  recover     Rebuild missing managed storage from the configured remote\n  ls          List Markdown document paths\n  read        Read a Markdown document\n  search      Search committed Markdown lexically, semantically, or with both\n  index       Inspect or explicitly refresh lexical and semantic indexes\n  create      Create a Markdown document without overwriting\n  edit        Replace an exact match in a document body\n  move        Move a managed Markdown document without rewriting links\n  metadata    Get or modify YAML frontmatter using JSON Pointers\n  apply       Apply a JSON document-operation request\n\nGlobal options:\n  --project SLUG   Confirm the current Git project's slug (before COMMAND)\n  --help, -h       Show help\n  --version        Show build version\n\nCommand options:\n  --json           Structured responses/errors for operational commands\n\nUse \"awl help COMMAND\" or \"awl COMMAND --help\" for syntax and examples.\nPaths are relative to the managed worklog root, not the source worktree.\nChanged documents trigger automatic sync attempts with a configured remote, at most once every 5 minutes.\nRun awl sync to synchronize immediately.\nExperimental CLI; Git sync supports fast-forward only (no merge).\nExit codes: 0 success, 2 error, 3 partial apply, 4 output failure.\n"
 
 func infoForCommand(name string) (string, bool) {
+	message, ok := commandHelp(name)
+	if !ok {
+		return "", false
+	}
+	switch name {
+	case "create", "edit", "move", "metadata", "apply":
+		message += "\nDocument changes are saved locally first. With a configured remote, changed documents trigger an automatic sync attempt at most once every 5 minutes.\nA write during the waiting period may remain local until another eligible write or an explicit awl sync.\n"
+	case "init", "remote":
+		message += "\nOnce a remote is configured, changed documents trigger an automatic sync attempt at most once every 5 minutes.\nRun awl sync to synchronize immediately.\n"
+	case "sync":
+		message += "\nManual sync always attempts synchronization, even during the automatic five-minute waiting period.\n"
+	}
+	return message, true
+}
+
+func commandHelp(name string) (string, bool) {
 	switch name {
 	case "init":
 		return "Usage: awl [--project SLUG] init [--slug SLUG] [--repo-dir ABSOLUTE_PATH] [--remote GIT_URL] [--remote-branch BRANCH] [--no-update-gitignore] [--json]\n\nInitialize a new local managed Git-backed worklog for the current source Git repository.\n  --slug       Explicit project slug (otherwise inferred from source Git)\n  --repo-dir   Exact path of a NEW managed bare Git repository\n  --remote     Configure a remote URL; no network synchronization occurs\n  --remote-branch  Remote branch (default: awl; requires a configured remote)\n  --no-update-gitignore  Deprecated and ignored; awl never edits source .gitignore\n  --json       Machine-readable result or error\n\nConfiguration is stored under the source repository's Git common directory; no file is written to the source working tree.\n\nExample:\n  awl init --slug demo --json\n", true

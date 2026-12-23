@@ -162,6 +162,13 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 	if st, err := os.Lstat(commonDir); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return project{}, false, fail("PROJECT_NOT_INITIALIZED", "run awl init before remote add")
 	}
+	// Serialize target configuration with sync, using the same lock order as
+	// remote set-branch.
+	unlockSync, e := flock(filepath.Join(commonDir, "sync.lock"))
+	if e != nil {
+		return project{}, false, e
+	}
+	defer unlockSync()
 	unlock, e := flock(filepath.Join(commonDir, "init.lock"))
 	if e != nil {
 		return project{}, false, e
