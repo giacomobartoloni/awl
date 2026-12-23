@@ -8,6 +8,23 @@ import (
 	"strings"
 )
 
+// Configuration changes must exclude sync and other configuration writers.
+func lockRemoteConfig(dir string) (func(), error) {
+	unlockSync, err := flock(filepath.Join(dir, "sync.lock"))
+	if err != nil {
+		return nil, err
+	}
+	unlockInit, err := flock(filepath.Join(dir, "init.lock"))
+	if err != nil {
+		unlockSync()
+		return nil, err
+	}
+	return func() {
+		unlockInit()
+		unlockSync()
+	}, nil
+}
+
 // validRemote validates the narrow plain-YAML scalar that the experimental
 // config writer supports. An empty string means an intentionally local-only
 // project, not an uninitialized or invalid binding.
@@ -35,6 +52,39 @@ func validRemote(remote string) error {
 		}
 	}
 	return nil
+}
+
+// Git interprets a colon before the first slash as an scp-style destination.
+// Git resolves relative paths from the caller's working directory, which
+// can change between configuration and a later write.
+func relativeRemote(remote string) bool {
+	if remote == "" || filepath.IsAbs(remote) {
+		return false
+	}
+	if filepath.VolumeName(remote) != "" {
+		return true
+	}
+	colon, slash := strings.IndexByte(remote, ':'), strings.IndexByte(remote, '/')
+	return colon < 0 || slash >= 0 && slash < colon
+}
+
+func normalizeRemote(remote string) (string, error) {
+	remote = filepath.ToSlash(remote)
+	if err := validRemote(remote); err != nil {
+		return "", err
+	}
+	if !relativeRemote(remote) {
+		return remote, nil
+	}
+	if filepath.VolumeName(remote) != "" {
+		return "", fail("INVALID_REMOTE", "drive-relative remote paths are ambiguous")
+	}
+	absolute, err := filepath.Abs(remote)
+	if err != nil {
+		return "", err
+	}
+	remote = filepath.ToSlash(absolute)
+	return remote, validRemote(remote)
 }
 
 // validRemoteBranch delegates branch syntax to Git, while forbidding ambiguous
@@ -151,7 +201,8 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 	if remote == "" {
 		return project{}, false, fail("REMOTE_REQUIRED", "remote add requires a nonempty URL")
 	}
-	if e := validRemote(remote); e != nil {
+	var e error
+	if remote, e = normalizeRemote(remote); e != nil {
 		return project{}, false, e
 	}
 	root, common, e := source()
@@ -164,12 +215,7 @@ func addRemoteWithBranch(remote, requestedBranch, explicit string) (project, boo
 	}
 	// Serialize target configuration with sync, using the same lock order as
 	// remote set-branch.
-	unlockSync, e := flock(filepath.Join(commonDir, "sync.lock"))
-	if e != nil {
-		return project{}, false, e
-	}
-	defer unlockSync()
-	unlock, e := flock(filepath.Join(commonDir, "init.lock"))
+	unlock, e := lockRemoteConfig(commonDir)
 	if e != nil {
 		return project{}, false, e
 	}

@@ -27,6 +27,9 @@ func writeTextResult(w io.Writer, r result) {
 	if r.RemoteCommit != "" {
 		fmt.Fprintf(w, "remote_commit: %s\n", r.RemoteCommit)
 	}
+	if r.SyncStatus != "" {
+		fmt.Fprintf(w, "sync_status: %s\n", r.SyncStatus)
+	}
 	if r.Continuity != "" {
 		fmt.Fprintf(w, "continuity: %s\n", r.Continuity)
 	}

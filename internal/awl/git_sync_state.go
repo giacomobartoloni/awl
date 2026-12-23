@@ -73,15 +73,15 @@ func syncEligible(state syncState, target string, now time.Time) bool {
 	return state.Target != target || state.LastAttempt.IsZero() || now.Sub(state.LastAttempt) >= syncInterval
 }
 
-// The caller holds sync.lock throughout eligibility, bookkeeping and exchange.
-// Manual sync always attempts exchange, even when bookkeeping is unavailable.
-func syncWithState(p project, automatic bool) (result, error) {
+// prepareSyncAttempt records the attempt before any remote operation. A false
+// attempt means the automatic cooldown is still active.
+func prepareSyncAttempt(p project, mode syncMode) (syncState, bool, error) {
 	path := syncStatePath(p)
 	state, stateErr := readSyncState(path)
 	now := time.Now().UTC()
 	target := syncTarget(p)
-	if automatic && stateErr == nil && !syncEligible(state, target, now) {
-		return result{}, nil
+	if mode == automaticSync && stateErr == nil && !syncEligible(state, target, now) {
+		return state, false, nil
 	}
 	if stateErr == nil {
 		if state.Target != target {
@@ -90,9 +90,19 @@ func syncWithState(p project, automatic bool) (result, error) {
 		state.LastAttempt = now
 		stateErr = writeSyncState(path, state)
 	}
+	return state, true, stateErr
+}
+
+// The caller holds sync.lock throughout eligibility, bookkeeping and exchange.
+// Manual sync always attempts exchange, even when bookkeeping is unavailable.
+func syncWithState(p project, mode syncMode) (result, error) {
+	state, attempt, stateErr := prepareSyncAttempt(p, mode)
+	if !attempt {
+		return result{Status: "deferred"}, nil
+	}
 	r := result{Project: p.Slug, RemoteBranch: p.RemoteBranch}
 	if stateErr != nil {
-		if automatic {
+		if mode == automaticSync {
 			return result{}, fail("SYNC_STATE_FAILED", "cannot record the sync attempt")
 		}
 		r.Warning = "Could not record sync timing."
@@ -101,7 +111,7 @@ func syncWithState(p project, automatic bool) (result, error) {
 	r.Status, r.Commit, r.RemoteCommit, err = syncFastForward(p)
 	if err == nil && stateErr == nil {
 		state.LastSuccess = time.Now().UTC()
-		if writeSyncState(path, state) != nil {
+		if writeSyncState(syncStatePath(p), state) != nil {
 			r.Warning = "Could not record the successful sync time."
 		}
 	}
@@ -115,14 +125,27 @@ func (c *cli) finishWrite(p project, parent string, r result) int {
 		return c.emit(r)
 	}
 	before, err := treeOID(p, parent)
-	if err == nil && before != r.Tree {
-		var synced result
-		synced, err = c.runSync(true)
-		r.Warning = synced.Warning
+	if err == nil && before == r.Tree {
+		return c.emit(r)
+	}
+	var synced result
+	if err == nil {
+		synced, err = c.runSync(automaticSync)
 	}
 	if err != nil {
+		r.SyncStatus = "failed"
 		// Git errors can contain remote URLs and transport output.
-		r.Warning = "Local write saved. Automatic sync could not complete (" + coded(err).Code + "). Run awl sync to retry."
+		code := coded(err).Code
+		if code == "SYNC_RELATIVE_REMOTE" {
+			r.Warning = "Local write saved. Automatic sync skipped (SYNC_RELATIVE_REMOTE). Verify the relative destination from the intended directory before manual sync."
+		} else {
+			r.Warning = "Local write saved. Automatic sync could not complete (" + code + "). Run awl sync to retry."
+		}
+		return c.emit(r)
 	}
+	r.SyncStatus = synced.Status
+	r.RemoteCommit = synced.RemoteCommit
+	r.RemoteBranch = synced.RemoteBranch
+	r.Warning = synced.Warning
 	return c.emit(r)
 }

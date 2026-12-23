@@ -21,7 +21,7 @@ Use `awl` from the intended source Git repository or linked worktree. Documents 
 - Read the target body or YAML pointer before editing. Document mutations require Git author identity. Use `edit` for one unique exact body match and `metadata` for supported frontmatter. Create never overwrites. Move refuses occupied destinations and leaves links and frontmatter unchanged.
 - Supply stable `--request-id` values for retriable writes. Inspect ambiguous outcomes, then retry with the **original ID and identical payload**.
 - Check exit code, overall status, every member outcome/error, and read back changes. Failed/no-op requests may create audit-only commits. Never report partial `apply` success as complete.
-- A configured AWL remote enables foreground sync after document changes and can publish earlier pending history. Check warnings and report only verified publication. A successful local write alone does not confirm sync. Run `awl sync` only when authorized to exchange changes with the configured remote. It can publish local history. Linked worktrees already share the local store.
+- A configured AWL remote enables foreground sync after document changes and can publish earlier pending history. Check `sync_status`, `remote_commit` and warnings. Report only verified publication. A successful local write alone does not confirm sync. Run `awl sync` only when authorized to exchange changes with the configured remote. It can publish local history. Linked worktrees already share the local store.
 
 ## Missing managed storage
 

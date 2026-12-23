@@ -162,35 +162,145 @@ func TestAutoSyncStateFailureDoesNotRejectWriteOrBlockManualSync(t *testing.T) {
 }
 
 func TestAutoSyncConcurrentWritesShareAttempt(t *testing.T) {
-	c, p, _ := autoSyncProject(t)
+	c, p, remote := autoSyncProject(t)
+	if err := os.Rename(remote, remote+".offline"); err != nil {
+		t.Fatal(err)
+	}
 	const count = 4
 	var wg sync.WaitGroup
-	results := make(chan int, count)
+	results := make(chan result, count)
 	for i := 0; i < count; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			path := []string{"Notes/a.md", "Notes/b.md", "Notes/c.md", "Notes/d.md"}[i]
-			rc, _, _ := c.call([]byte(path), "create", path, "--json")
-			results <- rc
+			rc, out, stderr := c.call([]byte(path), "create", path, "--json")
+			var r result
+			if err := json.Unmarshal(out, &r); err != nil || rc != 0 || stderr != "" {
+				t.Errorf("concurrent write: %d %s %s", rc, out, stderr)
+			}
+			results <- r
 		}(i)
 	}
 	wg.Wait()
 	close(results)
-	for rc := range results {
-		if rc != 0 {
-			t.Fatalf("concurrent write exit %d", rc)
+	failures := 0
+	for r := range results {
+		switch r.SyncStatus {
+		case "failed":
+			failures++
+			if !strings.Contains(r.Warning, "SYNC_REMOTE_UNAVAILABLE") {
+				t.Errorf("unexpected failure: %+v", r)
+			}
+		case "busy", "deferred":
+		default:
+			t.Errorf("unexpected sync status: %+v", r)
 		}
 	}
-	state := mustSyncState(t, p)
-	// A concurrent publication can advance the local head during the
-	// exchange, causing a safe rejection. The attempt still starts cooldown.
-	if state.LastAttempt.IsZero() {
-		t.Fatalf("no shared attempt: %+v", state)
+	if failures != 1 {
+		t.Fatalf("got %d failed attempts, want exactly one", failures)
 	}
-	c.mustCall(t, []byte("last"), "create", "Notes/last.md", "--json")
-	if mustSyncState(t, p) != state {
-		t.Fatal("concurrent attempts did not share cooldown")
+	state := mustSyncState(t, p)
+	if state.LastAttempt.IsZero() || !state.LastSuccess.IsZero() {
+		t.Fatalf("unexpected shared attempt: %+v", state)
+	}
+	if err := os.Rename(remote+".offline", remote); err != nil {
+		t.Fatal(err)
 	}
 	syncTestStatus(t, c, "published")
+}
+
+func TestAutoSyncStatusAndBusyLock(t *testing.T) {
+	c, p, _ := autoSyncProject(t)
+	unlock, err := flock(filepath.Join(p.Common, "awl", "sync.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan result, 1)
+	go func() {
+		rc, out, _ := c.call([]byte("busy"), "create", "Notes/busy.md", "--json")
+		var r result
+		if rc != 0 || json.Unmarshal(out, &r) != nil {
+			t.Errorf("busy write: %d %s", rc, out)
+		}
+		done <- r
+	}()
+	select {
+	case r := <-done:
+		if r.Status != "applied" || r.SyncStatus != "busy" || r.RemoteCommit != "" {
+			t.Errorf("busy result: %+v", r)
+		}
+	case <-time.After(5 * time.Second):
+		unlock()
+		t.Fatal("automatic sync blocked on lock")
+	}
+	unlock()
+	r := c.mustCall(t, []byte("publish"), "create", "Notes/publish.md", "--json")
+	if r.SyncStatus != "published" || r.RemoteCommit == "" || r.RemoteBranch != p.RemoteBranch {
+		t.Fatalf("published result: %+v", r)
+	}
+	r = c.mustCall(t, []byte("deferred"), "create", "Notes/deferred.md", "--json")
+	if r.SyncStatus != "deferred" || r.RemoteCommit != "" || r.RemoteBranch != "" {
+		t.Fatalf("deferred result: %+v", r)
+	}
+}
+
+func TestRelativeRemoteAnchoredAtConfiguration(t *testing.T) {
+	for _, method := range []string{"init", "add"} {
+		t.Run(method, func(t *testing.T) {
+			c := fixture(t)
+			nested := filepath.Join(c.Source, "nested")
+			if err := os.Mkdir(nested, 0700); err != nil {
+				t.Fatal(err)
+			}
+			real := filepath.Join(nested, "remote.git")
+			decoy := filepath.Join(c.Source, "remote.git")
+			syncTestGit(t, "init", "--bare", "-q", real)
+			syncTestGit(t, "init", "--bare", "-q", decoy)
+			sourceDir := c.Source
+			if method == "add" {
+				c.mustCall(t, nil, "init", "--slug", "demo", "--json")
+			}
+			c.Source = nested
+			if method == "init" {
+				c.mustCall(t, nil, "init", "--slug", "demo", "--remote", "./remote.git", "--json")
+			} else {
+				c.mustCall(t, nil, "remote", "add", "./remote.git", "--json")
+			}
+			c.Source = sourceDir
+			r := c.mustCall(t, []byte("document"), "create", "Notes/a.md", "--json")
+			if r.SyncStatus != "published" || syncTestTip(t, real, defaultRemoteBranch) != r.Commit {
+				t.Fatalf("wrong publication: %+v", r)
+			}
+			if out := syncTestGit(t, "--git-dir", decoy, "for-each-ref", "--format=%(refname)"); out != "" {
+				t.Fatalf("decoy was modified: %s", out)
+			}
+		})
+	}
+}
+
+func TestAutoSyncRejectsLegacyRelativeRemote(t *testing.T) {
+	c, p, _ := autoSyncProject(t)
+	path := filepath.Join(p.Common, "awl", "local.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.ReplaceAll(data, []byte(p.Remote), []byte("./legacy.git"))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(c.Source, "legacy.git")
+	syncTestGit(t, "init", "--bare", "-q", legacy)
+	r := c.mustCall(t, []byte("saved"), "create", "Notes/a.md", "--json")
+	if r.Status != "applied" || r.SyncStatus != "failed" || !strings.Contains(r.Warning, "SYNC_RELATIVE_REMOTE") || r.RemoteCommit != "" {
+		t.Fatalf("legacy result: %+v", r)
+	}
+	if out := syncTestGit(t, "--git-dir", legacy, "for-each-ref", "--format=%(refname)"); out != "" {
+		t.Fatalf("legacy remote modified: %s", out)
+	}
+	actual, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(actual, data) {
+		t.Fatalf("legacy configuration changed: %v", err)
+	}
 }

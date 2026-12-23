@@ -168,9 +168,13 @@ awl remote add git@example.com:team/worklogs.git --branch worklogs/my-project
 awl sync
 ```
 
-**Configuring an AWL remote enables automatic publication, including for existing configurations.** Choose a trusted URL and branch. Configuration itself contacts no remote. The first document change can publish all pending worklog history. The source repository’s Git remote alone never enables this behavior.
+**Configuring an AWL remote enables automatic publication.** Choose a trusted URL and branch. Configuration itself contacts no remote. The first document change can publish all pending worklog history. The source repository’s Git remote alone never enables this behavior.
 
-AWL commits locally first. If at least five minutes have passed since the last sync attempt, the write command waits for one sync attempt before returning. Linked worktrees share the interval. A failed attempt starts the same five-minute wait and produces a warning. The local write result stands.
+For a local Git destination, `init --remote` and `remote add` store an absolute path so that changing directories or worktrees cannot redirect a push. Older configurations with relative paths skip automatic publication and issue a warning. Check the destination from the intended directory before running a manual sync.
+
+AWL commits locally first. The first changed write attempts a foreground sync. Later writes do so once at least five minutes have elapsed since the last attempt. Linked worktrees share the interval. If another operation holds the sync lock, the write returns immediately after saving locally. A failed attempt starts the same five-minute wait and produces a warning.
+
+Read `status` for the local write and `sync_status` for the automatic sync outcome. A successful local write alone does not confirm publication.
 
 A write during the interval stays local until a later sync. There is no timer. Run `awl sync` to publish immediately, for example before switching machines. **Sync before editing on another machine** to avoid creating divergent histories.
 

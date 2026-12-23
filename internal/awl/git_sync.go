@@ -20,19 +20,26 @@ const (
 	syncMaxCommits  = 5000
 )
 
+type syncMode uint8
+
+const (
+	manualSync syncMode = iota
+	automaticSync
+)
+
 func (c *cli) commandSync(fs *flag.FlagSet, args []string) int {
 	fs.BoolVar(&c.jsonOut, "json", false, "machine-readable sync result")
 	if e := fs.Parse(args); e != nil || fs.NArg() != 0 {
 		return c.emitError(fail("USAGE", "sync accepts only --json; merge and unrelated-history options are not implemented"))
 	}
-	r, err := c.runSync(false)
+	r, err := c.runSync(manualSync)
 	if err != nil {
 		return c.emitError(err)
 	}
 	return c.emit(r)
 }
 
-func (c *cli) runSync(automatic bool) (result, error) {
+func (c *cli) runSync(mode syncMode) (result, error) {
 	// Resolve the project only after taking the sync lock. A branch update
 	// holds that lock for both config writes, so sync cannot use a stale target.
 	_, common, e := source()
@@ -52,9 +59,16 @@ func (c *cli) runSync(automatic bool) (result, error) {
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return result{}, fail("UNSAFE_PATH", "canonical awl configuration directory is unsafe")
 	}
-	unlock, e := flock(filepath.Join(commonDir, "sync.lock"))
+	lock := flock
+	if mode == automaticSync {
+		lock = tryFlock
+	}
+	unlock, e := lock(filepath.Join(commonDir, "sync.lock"))
 	if e != nil {
 		return result{}, e
+	}
+	if unlock == nil {
+		return result{Status: "busy"}, nil
 	}
 	defer unlock()
 	p, e := resolve(c.explicit)
@@ -64,8 +78,11 @@ func (c *cli) runSync(automatic bool) (result, error) {
 	if p.Remote == "" {
 		return result{}, fail("REMOTE_NOT_CONFIGURED", "configure a Git remote with awl remote add before syncing")
 	}
+	if mode == automaticSync && relativeRemote(p.Remote) {
+		return result{}, fail("SYNC_RELATIVE_REMOTE", "automatic sync requires an absolute local path or a remote URL")
+	}
 
-	return syncWithState(p, automatic)
+	return syncWithState(p, mode)
 }
 
 func remoteRef(p project) string {

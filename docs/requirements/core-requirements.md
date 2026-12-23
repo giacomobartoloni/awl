@@ -168,7 +168,7 @@ These are explicit owner selections, **not implemented or demonstrated by the pr
 ### Post-commit execution contract (updated 2026-12-23)
 
 - **Local acceptance:** finish validation, final audited Git commit (including audit-only commits for locally completed no-op/all-failed mutating requests) and guarded ref publication before replying. Return local success independently of downstream Git/QMD status. Fatal unsafe concurrent request conflicts still return **no commit**.
-- **Remote Git sync.** After publishing a new request with a changed document tree, attempt fast-forward sync once if an AWL remote is configured and the last attempt was at least five minutes ago or absent. Serialize this check across linked worktrees. Manual sync always attempts. Record attempts separately from successes. A failed sync produces a warning and leaves local history intact.
+- **Remote Git sync.** After publishing a new request with a changed document tree, attempt fast-forward sync once if an AWL remote is configured and the last attempt was at least five minutes ago or absent. Serialize this check across linked worktrees. Automatic sync skips a busy lock. Manual sync waits and bypasses the interval. Record attempts separately from successes. A failed sync produces a warning and leaves local history intact.
 - **Search index refresh:** a separately invoked operation updates a read-only controlled projection of the **published** managed Git document tree and any derived index (QMD is still an evaluation candidate, not approved). Expose freshness/checkpoints; index failures cannot undo local changes. Embedding refresh may have a separate availability state.
 - **Recovery and execution.** A foreground attempt may delay the reply. No worker runs after exit. A later eligible change or manual sync can publish pending history.
 
@@ -183,6 +183,8 @@ Acceptance examples
 | ASYNC-AC-05 | End the CLI process without invoking sync or index refresh | Neither operation is falsely reported as running or completed; later invocation can determine needed work |
 | ASYNC-AC-06 | Two agents invoke the same sync/refresh concurrently | Operations are safely serialized or coalesced per project; no corruption and no false completed status |
 | ASYNC-AC-07 | Change documents within five minutes of a failed or successful attempt | The write stays local. A manual sync can still run immediately. |
+| ASYNC-AC-08 | Write from another directory after configuring a relative local Git destination | New configurations retain the absolute destination. Existing ambiguous relative configurations warn and skip automatic exchange. |
+| ASYNC-AC-09 | Change a document while another operation holds the sync lock | The caller receives the local result and a separate sync outcome without waiting for the lock. |
 
 ## 7. Architectural evaluation and open requirements
 

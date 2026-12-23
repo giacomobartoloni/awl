@@ -239,11 +239,26 @@ Mutation JSON generally contains `status`, `project`, `request_id`, `commit`, `d
 - Check **both exit code and member statuses**; do not equate `local_commit` (text) or `commit` (JSON) with a changed document tree.
 - For ambiguous outcomes (e.g. `PUBLICATION_OUTCOME_UNKNOWN`), inspect state and retry the **same request ID and bytes**, not a new request.
 - For `CONCURRENT_REQUEST_CONFLICT`, reread before deciding on an action. Never silently overwrite the winner.
+
 ### Git remote sync
 
 With an AWL remote configured, a new commit that changes the document tree triggers one foreground sync attempt if none is recorded or at least five minutes have elapsed since the last attempt. This includes a partially successful `apply` with net changes. Replays, audit-only commits and reads never trigger sync. A later sync can publish all pending commits, including audit history.
 
-The interval is shared across linked worktrees and includes failed and manual attempts. A warning leaves the local request status, members and exit code intact. Check the remote outcome separately. No background task runs when the interval expires. To bypass the interval or bring another machine up to date before editing, run the following command.
+The interval is shared across linked worktrees and includes failed and manual attempts. No background task runs when the interval expires.
+
+Text and JSON keep the local request’s `status`, commit, members and exit code independent of the optional `sync_status`.
+
+| Automatic outcome | Meaning |
+| --- | --- |
+| `published`, `up_to_date`, `fast_forwarded`, `adopted` | Sync verified the reported `remote_commit` on `remote_branch`. |
+| `local_pending` | The report includes a verified remote revision. Newer local work may still need publication. |
+| `deferred` | The last attempt was less than five minutes ago. |
+| `busy` | Another operation holds the sync lock. The write returns without waiting. |
+| `failed` | Check the warning. Local acceptance stands. |
+
+New local filesystem destinations are resolved relative to the directory where you run `init --remote` or `remote add` and stored as absolute paths. For an older relative destination, automatic sync skips exchange with a warning. Verify the destination from the intended working directory before manually syncing. AWL does not silently rewrite the old configuration.
+
+Manual sync waits for the lock and bypasses the interval. Use it to publish pending changes or bring another machine up to date before editing.
 
 ```sh
 awl sync --json
