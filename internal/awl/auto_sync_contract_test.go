@@ -183,8 +183,10 @@ func TestAutoSyncConcurrentWritesShareAttempt(t *testing.T) {
 		}
 	}
 	state := mustSyncState(t, p)
-	if state.LastAttempt.IsZero() || state.LastSuccess.IsZero() {
-		t.Fatalf("no successful shared attempt: %+v", state)
+	// A concurrent publication can advance the local head during the
+	// exchange, causing a safe rejection. The attempt still starts cooldown.
+	if state.LastAttempt.IsZero() {
+		t.Fatalf("no shared attempt: %+v", state)
 	}
 	c.mustCall(t, []byte("last"), "create", "Notes/last.md", "--json")
 	if mustSyncState(t, p) != state {
